@@ -32,6 +32,8 @@ class ProteinSequenceFeatureGroup(FeatureGroup):
                 uid = response.json()["results"][0]["primaryAccession"]
                 sequences.append(seq)
                 uniprot_ids.append(uid)
+                print(f"\n--- Fetched Protein: {gene_id} (UniProt: {uid}) ---")
+                print(f"Sequence:\n{seq}\n")
             else:
                 sequences.append(None)
                 uniprot_ids.append(None)
