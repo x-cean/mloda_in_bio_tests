@@ -23,7 +23,8 @@ def test_pipeline():
     result = mloda.run_all(
         features=features,
         compute_frameworks=["PandasDataFrame"],
-        api_data=api_data
+        api_data=api_data,
+        function_extender=[ComplianceAuditExtender()]
     )
     
     print(result[0])
