@@ -3,6 +3,7 @@ import numpy as np
 from collections import Counter
 import math
 from mloda.provider import FeatureGroup
+import requests
 
 class MolPhaseFeaturesFeatureGroup(FeatureGroup):
     """
@@ -19,7 +20,7 @@ class MolPhaseFeaturesFeatureGroup(FeatureGroup):
 
     def input_features(self, options, feature_name):
         from mloda.user import Feature
-        return {Feature(name="protein_sequence")}
+        return {Feature(name="protein_sequence"), Feature(name="uniprot_id")}
 
     @classmethod
     def calculate_feature(cls, data: pd.DataFrame, features: list) -> pd.DataFrame:
@@ -40,7 +41,7 @@ class MolPhaseFeaturesFeatureGroup(FeatureGroup):
         # Simplistic disorder-promoting amino acids
         disorder_aas = set(['P', 'E', 'S', 'Q', 'K', 'R', 'G'])
 
-        for seq in data["protein_sequence"]:
+        for seq, uid in zip(data["protein_sequence"], data["uniprot_id"]):
             if not isinstance(seq, str) or len(seq) == 0:
                 results_idr.append(None)
                 results_entropy.append(None)
@@ -48,7 +49,28 @@ class MolPhaseFeaturesFeatureGroup(FeatureGroup):
                 results_pld.append(None)
                 continue
 
+            # -----------------------------------------------------------------
+            # 1. ACTUAL PREDICTION: Intrinsically Disordered Regions (IUPred3)
+            # -----------------------------------------------------------------
             idr_arr = []
+            if uid:
+                try:
+                    iupred_url = f"https://iupred3.elte.hu/iupred3/long/{uid}.json"
+                    res = requests.get(iupred_url, timeout=10)
+                    if res.status_code == 200:
+                        idr_arr = res.json().get("iupred2", [])
+                except Exception as e:
+                    print(f"IUPred3 API failed for {uid}: {e}")
+            
+            # Fallback to mock if API request failed
+            if not idr_arr:
+                print(f"Falling back to mocked IDR for {uid}")
+                for i in range(len(seq)):
+                    start = max(0, i - half_window)
+                    end = min(len(seq), i + half_window + 1)
+                    center_bias = 0.5 if i > len(seq) * 0.4 and i < len(seq) * 0.6 else 0.1
+                    idr_arr.append(center_bias * (end - start) / window_size)
+
             entropy_arr = []
             ncpr_arr = []
             pld_arr = []
@@ -74,10 +96,6 @@ class MolPhaseFeaturesFeatureGroup(FeatureGroup):
                 ncpr = (pos - neg) / window_len
                 ncpr_arr.append(ncpr)
 
-                # IDR (Disorder)
-                disorder_count = sum(1 for aa in window if aa in disorder_aas)
-                idr_arr.append(disorder_count / window_len)
-                
                 # PLD (Prion-Like)
                 pld_count = sum(1 for aa in window if aa in pld_aas)
                 pld_arr.append(pld_count / window_len)

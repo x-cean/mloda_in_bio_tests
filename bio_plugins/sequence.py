@@ -10,7 +10,7 @@ class ProteinSequenceFeatureGroup(FeatureGroup):
 
     @classmethod
     def match_feature_group_criteria(cls, feature_name: str, *args, **kwargs) -> bool:
-        return feature_name == "protein_sequence"
+        return feature_name in ["protein_sequence", "uniprot_id"]
 
     def input_features(self, options, feature_name):
         from mloda.user import Feature
@@ -20,6 +20,7 @@ class ProteinSequenceFeatureGroup(FeatureGroup):
     def calculate_feature(cls, data: pd.DataFrame, features: list) -> pd.DataFrame:
         print(f"[{cls.__name__}] Recieved data type: {type(data)}")
         sequences = []
+        uniprot_ids = []
         for gene_id in data["gene_id"]:
             # Simple UniProt REST API query
             url = f"https://rest.uniprot.org/uniprotkb/search?query=gene:{gene_id}&format=json&size=1"
@@ -28,10 +29,14 @@ class ProteinSequenceFeatureGroup(FeatureGroup):
             if response.status_code == 200 and response.json().get("results"):
                 # Take the sequence from the first result
                 seq = response.json()["results"][0]["sequence"]["value"]
+                uid = response.json()["results"][0]["primaryAccession"]
                 sequences.append(seq)
+                uniprot_ids.append(uid)
             else:
                 sequences.append(None)
+                uniprot_ids.append(None)
                 print(f"Warning: Could not fetch sequence for {gene_id}")
                 
         data["protein_sequence"] = sequences
+        data["uniprot_id"] = uniprot_ids
         return data
