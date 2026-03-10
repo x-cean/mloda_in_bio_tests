@@ -52,7 +52,7 @@ def main():
         api_data = {
             "GeneData": {
                 "gene_id": [f"Protein_{identifier}"], 
-                "uniprot_id": [identifier]
+                "uniprot_query": [identifier]
             }
         }
 
