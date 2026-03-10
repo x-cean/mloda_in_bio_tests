@@ -9,7 +9,7 @@ def test_pipeline():
     # mentioned in the paper, but let's test a couple well known ones too
     api_data = {
         "GeneData": {
-            "gene_id": ["TP53", "BRCA1", "FUS"] # FUS is heavily involved in phase separation
+            "gene_id": ["MORF8"] # Target protein provided by user
         }
     }
     
