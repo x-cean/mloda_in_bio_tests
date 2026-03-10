@@ -10,20 +10,32 @@ class ProteinSequenceFeatureGroup(FeatureGroup):
 
     @classmethod
     def match_feature_group_criteria(cls, feature_name: str, *args, **kwargs) -> bool:
-        return feature_name in ["protein_sequence", "uniprot_id"]
+        return feature_name == "protein_sequence"
 
     def input_features(self, options, feature_name):
         from mloda.user import Feature
-        return {Feature(name="gene_id")}
+        return getattr(options, "input_features", {Feature(name="gene_id")})
 
     @classmethod
     def calculate_feature(cls, data: pd.DataFrame, features: list) -> pd.DataFrame:
         print(f"[{cls.__name__}] Recieved data type: {type(data)}")
         sequences = []
         uniprot_ids = []
-        for gene_id in data["gene_id"]:
-            # Simple UniProt REST API query
-            url = f"https://rest.uniprot.org/uniprotkb/search?query=gene:{gene_id}&format=json&size=1"
+        
+        # Determine if we have uniprot_ids passed in directly from the new CLI 
+        has_uids = "uniprot_id" in data.columns
+
+        for idx, row in data.iterrows():
+            gene_id = row["gene_id"]
+            uid_input = row["uniprot_id"] if has_uids else None
+            
+            if pd.notna(uid_input):
+                 # Exact sequence query
+                 url = f"https://rest.uniprot.org/uniprotkb/search?query=accession:{uid_input}&format=json&size=1"
+            else:
+                 # Symbol search query 
+                 url = f"https://rest.uniprot.org/uniprotkb/search?query=gene:{gene_id}&format=json&size=1"
+                 
             response = requests.get(url)
             
             if response.status_code == 200 and response.json().get("results"):
