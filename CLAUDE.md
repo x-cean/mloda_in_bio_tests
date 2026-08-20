@@ -139,6 +139,21 @@ When swapping a heuristic for a real method, keep it inside its existing `Featur
 and the audit trace stay unchanged, and make failures explicit rather than falling back to
 synthetic data.
 
+## Active design
+
+The current plan for this repo is **approved** and lives at:
+
+`~/.gstack/projects/x-cean-mloda_in_bio_tests/dev-main-design-20260820-151533.md`
+
+Read it before changing `bio_plugins/`. It carries the panel-by-panel source of truth with
+citations, the verified dependency table, the decided figure layout, eight numbered next
+steps with `file:line` anchors, and the open questions. In short: replace the heuristic
+panels with metapredict and localCIDER, keep IUPred3 as a divergence overlay, add a
+UniProt domain track, and add a Das-Pappu diagram of states.
+
+**Unresolved and blocking step 3:** which organism to filter the UniProt gene-symbol
+search to. Ask before writing that query.
+
 ## Skill routing
 
 When the user's request matches an available skill, invoke it via the Skill tool. When in doubt, invoke the skill.
