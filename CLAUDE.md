@@ -4,155 +4,147 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A demo/prototype that runs a protein phase-separation ("MolPhase"-style) analysis pipeline as a
-DAG of [mloda](https://github.com/mloda-ai/mloda) plugins. Input is a gene symbol or UniProt
-accession; output is a 6-panel PNG infographic of per-residue profiles.
+A single-protein phase-separation viewer that runs as a DAG of
+[mloda](https://github.com/mloda-ai/mloda) plugins. Input is a gene symbol or UniProt
+accession; output is a PNG infographic: a curated UniProt feature track, six per-residue
+rows, and a Das-Pappu diagram of states.
 
-It is a **prototype**: several profiles are heuristics or hardcoded mocks, not the standard
-published methods (see "Scientific validity" below). Treat existing numbers as placeholders,
-not as results.
+Every panel is now backed by a published method or an exact formula (see "Panel sources"
+below). The heuristics and the hardcoded `0.35` are gone, as is the synthetic fallback
+curve. Failures are loud: a missing data source is annotated on the figure or raises, and
+nothing is ever fabricated to fill a gap.
 
 ## Environment & commands
 
-mloda is **not** installed in the system Python, and this checkout has **no virtualenv of its
-own** — verify the interpreter before trying to run anything. What exists on this machine:
-
-- mloda framework source (own CLAUDE.md, tests, tox): `/home/dev/projects/mloda/mloda/mloda`
-- nearest venv with mloda importable: `/home/dev/projects/mloda/mloda_interface_test_1/backend/.venv`
-  (Python 3.12, mloda 0.6.2 from PyPI — **not** editable, and **missing matplotlib**, so
-  `visualize.py` will fail there as-is)
-
-The plugin code is API-compatible with mloda 0.6.2 (`mloda.provider.FeatureGroup`,
-`mloda.user.{mloda, PluginLoader, Feature}`,
-`mloda.core.abstract_plugins.function_extender.{Extender, ExtenderHook}` all resolve). Runtime
-deps: `mloda`, `requests`, `pandas`, `matplotlib`. Ask before creating a venv or installing —
-whether mloda should come from PyPI or editable from the source repo is a real choice.
-
-Entry points, once an interpreter is available:
+The repo has its own venv at `.venv` (Python 3.12), created from `requirements.txt`.
+See `SETUP.md` for the two `sudo apt` prerequisites (`python3.12-venv`, `default-jre`) —
+this box has no `ensurepip` and no C compiler, so every dependency must ship a wheel or be
+pure Python.
 
 ```bash
-python main.py    # hardcoded single-gene run (currently "MORF8")
-python cli.py     # interactive: choose gene symbol vs. UniProt accession
+.venv/bin/python cli.py             # interactive: gene symbol or UniProt accession
+.venv/bin/python cli.py --refresh   # ignore cached API responses
+.venv/bin/python main.py [GENE]     # non-interactive single run (default MORF8)
+.venv/bin/python -m pytest tests/   # 59 tests, ~7s
 ```
 
-Both hit the network (UniProt REST, IUPred3) and write `<gene_id>_molphase_profile.png` plus
-`mloda_audit_trace.log` into the CWD. `.gitignore` covers `*molphase_profile.png` and `*.log`,
-but `BRCA1/FUS/TP53_molphase_profile.png` were committed before that rule and are still tracked.
+Both entry points write `<gene_id>_molphase_profile.png` and `mloda_audit_trace.log` into
+the CWD. `.gitignore` covers `*molphase_profile.png` and `*.log`, but
+`BRCA1/FUS/TP53_molphase_profile.png` were committed before that rule and are kept
+deliberately as a before/after baseline.
 
-There is no test suite, linter, or packaging config. Note that `main.py`'s entry function is named
-`test_pipeline()` — pytest would collect it and make live network calls; rename it before adding
-any test tooling.
+Raw API responses and subprocess results are cached under `.mloda_cache/` (gitignored),
+so only the first run per accession touches the network. A cold FUS run is ~13s, of which
+~5s is PScore and ~4s is localCIDER; a warm run is under 2s.
 
 ## Architecture
 
-Everything is driven by mloda's dependency resolution — there is no explicit pipeline wiring.
-`mloda.run_all(features=["protein_profile_infographic"], ...)` walks backwards through the DAG:
-each `FeatureGroup` in `bio_plugins/` declares which feature *names* it provides
-(`match_feature_group_criteria`) and which it needs (`input_features`), and mloda schedules them.
-Registration is just subclass import — `from bio_plugins import *` in the entry point is what
-makes the groups visible; adding a plugin = adding a class and exporting it in `__init__.py`.
+Everything is driven by mloda's dependency resolution — there is no explicit pipeline
+wiring. `mloda.run_all(features=["protein_profile_infographic"], ...)` walks backwards
+through the DAG: each `FeatureGroup` declares which feature *names* it provides
+(`match_feature_group_criteria`) and which it needs (`input_features`). Registration is
+just subclass import — `from bio_plugins import *` is what makes the groups visible;
+adding a plugin = adding a class and exporting it in `__init__.py`.
 
-The DAG, from source to sink:
+```
+gene_id (+ uniprot_query, organism_id via api_data)
+  |
+  v
+ProteinSequenceFeatureGroup ....... protein_sequence, uniprot_id, protein_name,
+  |                                 organism_name, reviewed, uniprot_features
+  +--> DomainTrackFeatureGroup .... domain_track                    (track)
+  +--> MolPhaseFeaturesFeatureGroup idr_profile, idr_profile_iupred, (rows 1, 4, 6)
+  |                                 entropy_profile, ncpr_profile,
+  |                                 plddt_folded_regions, seg_regions,
+  |                                 phase_separation_curated
+  +--> PScoreFeatureGroup ......... pipi_profile, pipi_edge_mask,   (row 2)
+  |                                 pscore_whole
+  +--> PlaacFeatureGroup .......... pld_profile                      (row 3)
+  +--> InteractionsFeatureGroup ... hydrophobicity_profile           (row 5)
+  +--> ChargePatternFeatureGroup .. kappa_score, omega_score,        (row 7)
+  |                                 phase_plot_region, fraction_pos/neg
+  v
+InfographicFeatureGroup ........... protein_profile_infographic (PNG)
+```
 
-- `api_data={"GeneData": {"gene_id": [...]}}` — root columns injected at `run_all` time.
-- `sequence.ProteinSequenceFeatureGroup` → `protein_sequence`, `uniprot_id` (UniProt REST search).
-- `molphase_features.MolPhaseFeaturesFeatureGroup` → `idr_profile`, `entropy_profile`,
-  `ncpr_profile`, `pld_profile` (IUPred3 HTTP call for IDR; sliding window, size 21, for the rest).
-- `interactions.InteractionsFeatureGroup` → `pipi_profile`, `hydrophobicity_profile`.
-- `visualize.InfographicFeatureGroup` → `protein_profile_infographic`, the matplotlib PNG.
-- `audit_extender.ComplianceAuditExtender` is an mloda `Extender` on
-  `ExtenderHook.FEATURE_GROUP_CALCULATE_FEATURE`, passed via `function_extender=[...]`; it wraps
-  *every* node's `calculate_feature` and logs to `mloda_audit_trace.log`.
-
-**`interactions.ChargePatternFeatureGroup` (`kappa_score`, `omega_score`) is currently dead code.**
-The infographic does not request those features and nothing else does either, so the group never
-executes in either entry point. Wiring real CIDER-based kappa/omega means adding them to
-`InfographicFeatureGroup.input_features` (and a panel) — not just fixing the calculation.
+`audit_extender.ComplianceAuditExtender` is an mloda `Extender` on
+`ExtenderHook.FEATURE_GROUP_CALCULATE_FEATURE`, passed via `function_extender=[...]`; it
+wraps every node's `calculate_feature` and logs group name (`__qualname__`), elapsed time,
+and row count to `mloda_audit_trace.log`.
 
 Conventions the plugins share: `calculate_feature` is a classmethod that receives the whole
-pandas DataFrame, computes **all** of the group's features in one pass regardless of which were
-requested (they share the residue loop), assigns them as list-valued columns, and returns the
-DataFrame. The sink group is the exception — it returns a `pd.Series`. Per-residue profiles are
-plain Python lists whose length must equal the sequence length.
+pandas DataFrame, computes all of the group's features in one pass, assigns them as
+list-valued columns, and returns the DataFrame. The sink returns a `pd.Series`. Per-residue
+profiles are plain Python lists whose length must equal the sequence length — enforced by
+`visualize._validate_profiles`, which raises `ProfileLengthError` naming the offender.
 
-`ProteinSequenceFeatureGroup.input_features` reads
-`getattr(options, "input_features", {Feature("gene_id")})`, i.e. its dependency set is
-overridable per-feature via options; the other groups hardcode theirs.
+Shared helpers: `_http.get_json` (timeout `(10, 45)`, two retries, loud `FetchError`),
+`_cache` (raw responses by source+accession), `_windows.sliding_windows` (the
+truncate-at-termini window convention), `_alphabet.nonstandard_residues`,
+`_mobidb.fetch_mobidb` (one GET, reused by two groups).
+
+## Panel sources
+
+| # | Panel | Source | Kind of "real" |
+|---|---|---|---|
+| 0 | Domain / feature track | UniProt curated features; Pfam via MobiDB as a silent cross-check | Fetched from the authority |
+| 1 | Disorder overlay | MobiDB-lite consensus + IUPred3-long, divergence shaded | Fetched from the authorities |
+| 2 | Pi-Pi | **PScore** (Vernon et al. 2018), per-residue | Authors' own program, vendored |
+| 3 | PLD | **PLAAC** (Lancaster et al. 2014), Java subprocess | Authors' own program, vendored |
+| 4 | NCPR | `(R+K − D+E)/window`, His excluded, Das-Pappu convention | Exact formula |
+| 5 | Hydrophobicity | Kyte-Doolittle 1982, raw scale | Exact formula |
+| 6 | Entropy | Shannon entropy curve + curated SEG regions as reference marks | Exact formula + curated marks |
+| 7 | Diagram of states | **localCIDER** kappa / Omega / phasePlotRegion | Authors' own package |
+
+Header: accession, protein name, organism, review status, length, kappa, omega,
+whole-protein PScore, and MobiDB's curated phase-separation flag.
+
+Residual caveats, all labelled on the figure: PScore's per-residue output is the authors'
+unvalidated extrapolation (they validated the whole-protein score) and carries constant
+filler at both ends (drawn faint); panel 6's curve is Shannon entropy as a proxy with SEG
+only as marks; the 21-residue window on panels 4/5/6 is our choice and is stated in the
+caption.
+
+Deliberately out of scope: batch/screener mode, metapredict (uninstallable here — no
+wheel, needs a compiler and torch; MobiDB supplies the consensus it approximates),
+ZipperDB, ProtParam header stats, InterPro (Pfam via MobiDB is already deduplicated),
+pLDDT as a third curve on panel 1.
 
 ## Known gotchas
 
 - **Feature-name collisions create graph cycles.** `ProteinSequenceFeatureGroup` *provides*
-  `uniprot_id`, so an input column named `uniprot_id` makes the group depend on itself. That is why
-  `cli.py` passes the user's accession as `uniprot_query` and synthesizes a dummy
-  `gene_id = "Protein_<accession>"` (the infographic titles and other groups require `gene_id` to
-  exist). Never reuse a produced feature name as an api_data column.
-- **Profile length mismatches crash the plot.** `visualize.py` builds the x-axis from
-  `len(idr_profile)` and plots the other five arrays against it. When IUPred3 returns an array of
-  a different length than the sequence, this raises `x and y must have same first dimension`.
-  Validate that every profile has `len(sequence)` elements before plotting.
-- **UniProt lookup takes the first hit blind.** `query=gene:<symbol>&size=1` is unfiltered by
-  organism or review status, so a symbol can silently resolve to the wrong species or an unreviewed
-  entry. Add `AND reviewed:true AND organism_id:<taxid>` when correctness matters.
-- **A failed fetch does not stop the run.** `sequence.py` appends `None` and prints a warning;
-  downstream groups append `None` profiles; `visualize.py` silently emits no PNG for that row.
-- IUPred3 failures fall back to a synthetic "bump in the middle" curve that looks like a real
-  prediction — the fallback prints a warning, but nothing downstream marks the result as mocked.
-
-## Scientific validity: what is mocked, and the standard tools to replace it with
-
-Current state of each panel:
-
-| Feature | Current implementation | Status |
-| --- | --- | --- |
-| `idr_profile` | IUPred3 REST, heuristic fallback | real when the API answers |
-| `hydrophobicity_profile` | Kyte-Doolittle, window 21 | standard |
-| `entropy_profile` | Shannon entropy over window, normalized by log2(20) | reasonable LCR proxy |
-| `ncpr_profile` | (R+K − D+E)/window; His and termini ignored | simplified |
-| `pld_profile` | fraction of N/Q/Y/G/S in window | ad-hoc heuristic |
-| `pipi_profile` | fraction of Y/F/W/R in window | ad-hoc heuristic |
-| `kappa_score`, `omega_score` | **hardcoded 0.35**, and never executed | pure mock, dead code |
-
-Reference tools to use when replacing the mocks or extending the analysis:
-
-- **UniProt** (https://www.uniprot.org/) — sequence, functional annotation, tissue/subcellular
-  localization, disease association. Only the sequence is used today.
-- **BLAST** (https://blast.ncbi.nlm.nih.gov/Blast.cgi) — homologs and orthologs.
-- **ProtParam** (https://web.expasy.org/protparam) — MW, pI, amino-acid composition; applicable
-  per-domain. Not implemented.
-- **CIDER** (http://pappulab.wustl.edu/CIDER/) — the correct source for kappa/omega and the
-  charge/hydropathy classification of disordered sequences (Das & Pappu, 2013); this is what the
-  hardcoded 0.35 stands in for. `localCIDER` is the Python package.
-- **Disorder meta-predictors** (preferred over single predictors — they screen against known
-  folded domains and cut false positives/negatives):
-  - **MobiDB** (http://mobidb.bio.unipd.it/about) — folded domains, disorder, secondary structure,
-    low-complexity regions.
-  - **D2P2** (http://d2p2.pro/) — aggregated disorder and binding-site predictions, Pfam domains, PTMs.
-  - **DisMeta** (http://www-nmr.cabm.rutgers.edu/bioinformatics/disorder/).
-- **Phase-separation predictors:**
-  - **Pi-Pi predictor** (Vernon et al., eLife 31486 supplement) — the real driving-force calculation
-    that `pipi_profile` approximates.
-  - **PLAAC** (http://plaac.wi.mit.edu/) — prion-like domains; the proper replacement for `pld_profile`.
-  - **ZipperDB** (https://services.mbi.ucla.edu/zipperdb/) — fibril-forming segments (liquid-to-solid
-    maturation). Not implemented.
-
-When swapping a heuristic for a real method, keep it inside its existing `FeatureGroup` so the DAG
-and the audit trace stay unchanged, and make failures explicit rather than falling back to
-synthetic data.
+  `uniprot_id`, so an api_data column of that name makes the group depend on itself. That
+  is why `cli.py` passes the accession as `uniprot_query` alongside a `gene_id`. Never
+  reuse a produced feature name as an api_data column.
+- **A group nothing requests never executes.** `ChargePatternFeatureGroup` was dead for
+  months and its hardcoded `0.35` was invisible. `tests/test_dag_contract.py` now checks
+  both directions; wire new features into `InfographicFeatureGroup.input_features` or the
+  group silently does nothing.
+- **`sharex` shares the tick formatter.** `set_xticklabels([])` on the feature track blanks
+  the residue axis on *every* row below it. Use `tick_params(labelbottom=False)`.
+- **PScore numbers from the second residue.** Output position `p` maps to sequence residue
+  `p+1`; residues 1, n-1 and n get no score. The wrapper validates the mapping
+  letter-by-letter and raises if it ever changes.
+- **Both external tools go silent on non-standard residues.** localCIDER raises
+  `SequenceException` and PScore emits nothing for `U`/`X`/`B` (real reviewed proteins have
+  them: P49908 carries 10 `U`). Every consumer pre-checks the alphabet and skips its panel
+  with a stated reason.
+- **localCIDER returns `-1` as a sentinel**, not a value, when kappa/omega are undefined.
+  It is stored as `None` and rendered "undefined".
+- **UniProt symbol search needs filtering.** `gene:FUS` alone returns entries across many
+  species and review states. The query always includes `reviewed:true`; organism is
+  optional and ambiguity is resolved interactively in `cli.py`.
 
 ## Active design
 
-The current plan for this repo is **approved** and lives at:
+The approved design doc and its eng review live at:
 
 `~/.gstack/projects/x-cean-mloda_in_bio_tests/dev-main-design-20260820-151533.md`
 
-Read it before changing `bio_plugins/`. It carries the panel-by-panel source of truth with
-citations, the verified dependency table, the decided figure layout, eight numbered next
-steps with `file:line` anchors, and the open questions. In short: replace the heuristic
-panels with metapredict and localCIDER, keep IUPred3 as a divergence overlay, add a
-UniProt domain track, and add a Das-Pappu diagram of states.
-
-**Unresolved and blocking step 3:** which organism to filter the UniProt gene-symbol
-search to. Ask before writing that query.
+The plan's 15 tasks are tracked in `tasks-eng-review-20260825-121930.jsonl` in the same
+directory. Implemented so far: T1-T3, T5-T13, plus the DAG contract test from T14.
+Remaining: the rest of T14 (recorded fixtures, the full R1-R6 sweep as separate files) and
+anything the design doc lists under future work.
 
 ## Skill routing
 
