@@ -1,18 +1,314 @@
+"""The infographic sink.
+
+Pipeline shape (every arrow resolved by mloda, not wired here):
+
+    gene_id
+      |
+      v
+    ProteinSequenceFeatureGroup ....... protein_sequence, uniprot_id,
+      |                                 protein_name, organism_name,
+      |                                 reviewed, uniprot_features
+      +--> DomainTrackFeatureGroup .... domain_track          (track, row 0)
+      +--> MolPhaseFeaturesFeatureGroup idr_profile (MobiDB consensus),
+      |                                 idr_profile_iupred,   (row 1)
+      |                                 entropy_profile,      (row 6)
+      |                                 ncpr_profile,         (row 4)
+      |                                 plddt_folded_regions, seg_regions,
+      |                                 phase_separation_curated
+      +--> PScoreFeatureGroup ......... pipi_profile, pipi_edge_mask,
+      |                                 pscore_whole           (row 2)
+      +--> PlaacFeatureGroup .......... pld_profile            (row 3)
+      +--> InteractionsFeatureGroup ... hydrophobicity_profile (row 5)
+      +--> ChargePatternFeatureGroup .. kappa_score, omega_score,
+      |                                 phase_plot_region,
+      |                                 fraction_positive/negative (row 7)
+      v
+    InfographicFeatureGroup ........... protein_profile_infographic (PNG)
+
+build_figure() is pure (returns a Figure, touches no disk) so tests can
+assert on the layout; calculate_feature() saves it.
+"""
+
 import re
 
+import matplotlib
 import pandas as pd
-import matplotlib.pyplot as plt
 from mloda.provider import FeatureGroup
+
+matplotlib.use("Agg")  # headless: no display on this machine
+import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.gridspec import GridSpec  # noqa: E402
+
+TRACE_ROWS = [
+    ("idr_profile", "Disorder", "firebrick"),
+    ("pipi_profile", "Pi-Pi\n(PScore)", "cornflowerblue"),
+    ("pld_profile", "PLD\n(PLAAC)", "darkorange"),
+    ("ncpr_profile", "NCPR", None),  # bar, colored by sign
+    ("hydrophobicity_profile", "Hydropathy\n(Kyte-Doolittle)", "purple"),
+    ("entropy_profile", "Entropy\n(Shannon)", "mediumseagreen"),
+]
+
+# Feature-track lanes: (UniProt feature type, color, y-offset)
+LANES = [
+    ("Domain", "steelblue"),
+    ("Zinc finger", "darkslateblue"),
+    ("Region", "darkgoldenrod"),
+    ("Compositional bias", "olivedrab"),
+]
+
+FOLDED_TYPES = ("Domain", "Zinc finger")
+
+DAS_PAPPU_REGIONS = {
+    1: "Weak polyampholyte / polyelectrolyte:\nglobule or tadpole",
+    2: "Boundary region",
+    3: "Strong polyampholyte:\ncoil, hairpin or chimera",
+    4: "Negatively charged strong polyelectrolyte:\nswollen coil",
+    5: "Positively charged strong polyelectrolyte:\nswollen coil",
+}
+
+
+class ProfileLengthError(ValueError):
+    """A per-residue profile does not match the sequence length."""
+
+
+def _validate_profiles(row, sequence):
+    """Every present per-residue profile must be exactly len(sequence).
+
+    A mismatch used to surface as matplotlib's "x and y must have same
+    first dimension" deep inside the plot call; this names the offender.
+    """
+    n = len(sequence)
+    checked = [name for name, _, _ in TRACE_ROWS] + [
+        "idr_profile_iupred", "pipi_edge_mask"
+    ]
+    for name in checked:
+        profile = row.get(name)
+        if profile is None:
+            continue
+        if len(profile) != n:
+            raise ProfileLengthError(
+                f"{name} has {len(profile)} values but the sequence has {n} "
+                f"residues ({row.get('uniprot_id')})."
+            )
+
+
+def _header_text(row):
+    kappa = row.get("kappa_score")
+    omega = row.get("omega_score")
+    pscore = row.get("pscore_whole")
+    curated = row.get("phase_separation_curated")
+
+    def num(value, fmt="{:.3f}"):
+        return "undefined" if value is None else fmt.format(value)
+
+    review = "reviewed (Swiss-Prot)" if row.get("reviewed") else "unreviewed (TrEMBL)"
+    line1 = (
+        f"{row.get('protein_name', '?')}  |  {row.get('uniprot_id', '?')}  |  "
+        f"{row.get('organism_name', '?')}  |  {review}  |  "
+        f"{len(row['protein_sequence'])} aa"
+    )
+    line2 = (
+        f"kappa {num(kappa)}   omega {num(omega)}   "
+        f"PScore (whole protein) {num(pscore, '{:.2f}')}   "
+        f"curated phase separation: "
+        f"{', '.join(curated) if curated else 'not curated'}"
+    )
+    return line1, line2
+
+
+def _draw_track(ax, track, n_residues):
+    ax.set_xlim(1, n_residues)
+    ax.set_ylim(0, len(LANES))
+    ax.set_yticks([i + 0.5 for i in range(len(LANES))])
+    ax.set_yticklabels([label for label, _ in LANES], fontsize=7)
+    ax.tick_params(axis="y", length=0)
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+
+    if not track:
+        ax.text(0.5, 0.5, "no curated UniProt features", ha="center",
+                va="center", transform=ax.transAxes, fontsize=7, color="gray")
+        return
+
+    lane_index = {label: i for i, (label, _) in enumerate(LANES)}
+    for span in track:
+        i = lane_index.get(span["type"])
+        if i is None:
+            continue
+        color = dict(LANES)[span["type"]]
+        width = span["end"] - span["start"] + 1
+        ax.broken_barh([(span["start"], width)], (i + 0.15, 0.7),
+                       facecolors=color, alpha=0.75)
+        if width > n_residues * 0.04:
+            ax.text(span["start"] + width / 2, i + 0.5,
+                    span["description"] or span["type"],
+                    ha="center", va="center", fontsize=6, color="white")
+
+
+def _shade_folded(ax, track, plddt_regions):
+    """Shade folded domains through a trace row, so peaks read as in/out."""
+    for span in track or []:
+        if span["type"] in FOLDED_TYPES:
+            ax.axvspan(span["start"], span["end"], color="steelblue", alpha=0.12,
+                       linewidth=0)
+    for start, end in plddt_regions or []:
+        ax.axvspan(start, end, color="gray", alpha=0.06, linewidth=0)
+
+
+def _draw_diagram_of_states(ax, row):
+    fpos = row.get("fraction_positive")
+    fneg = row.get("fraction_negative")
+    region = row.get("phase_plot_region")
+
+    ax.set_xlabel("fraction negative (f-)", fontsize=8)
+    ax.set_ylabel("fraction positive (f+)", fontsize=8)
+    ax.set_title("Das-Pappu diagram of states", fontsize=9)
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    ax.plot([0, 1], [1, 0], color="gray", linewidth=0.5)
+
+    # Region boundaries of Das & Pappu 2013 (f+ + f- = 0.25 / 0.35, and the
+    # f+ = f- diagonal separating the two strong polyelectrolyte regimes).
+    for total in (0.25, 0.35):
+        ax.plot([0, total], [total, 0], color="gray", linestyle=":", linewidth=0.7)
+    ax.plot([0, 0.5], [0, 0.5], color="gray", linestyle=":", linewidth=0.7)
+
+    if fpos is None or fneg is None:
+        ax.text(0.5, 0.5, "undefined\n(non-standard residues)", ha="center",
+                va="center", fontsize=8, color="firebrick")
+        return
+
+    ax.scatter([fneg], [fpos], s=90, color="firebrick", zorder=5,
+               edgecolor="white")
+    label = DAS_PAPPU_REGIONS.get(region, f"region {region}")
+    ax.text(0.5, 0.92, f"Region {region}: {label}", ha="center", va="top",
+            fontsize=7, transform=ax.transAxes)
+
+
+def build_figure(row):
+    """Build the infographic for one row. Pure: no disk, no pyplot state."""
+    sequence = row["protein_sequence"]
+    _validate_profiles(row, sequence)
+
+    n = len(sequence)
+    x = range(1, n + 1)
+    track = row.get("domain_track")
+    plddt = row.get("plddt_folded_regions")
+
+    fig = plt.figure(figsize=(11, 15))
+    grid = GridSpec(
+        9, 1, figure=fig,
+        height_ratios=[0.9] + [1.0] * 6 + [0.25, 2.4],
+        hspace=0.35, left=0.11, right=0.97, top=0.90, bottom=0.05,
+    )
+
+    line1, line2 = _header_text(row)
+    fig.suptitle(
+        f"Phase-separation profile: {row.get('gene_id', '?')}\n{line1}\n{line2}",
+        fontsize=10, y=0.975,
+    )
+
+    track_ax = fig.add_subplot(grid[0])
+    _draw_track(track_ax, track, n)
+    track_ax.set_xticklabels([])
+
+    axes = []
+    for i, (name, label, color) in enumerate(TRACE_ROWS):
+        ax = fig.add_subplot(grid[i + 1], sharex=track_ax)
+        axes.append(ax)
+        profile = row.get(name)
+        _shade_folded(ax, track, plddt)
+        ax.set_ylabel(label, fontsize=8)
+        ax.tick_params(labelsize=7)
+        for side in ("top", "right"):
+            ax.spines[side].set_visible(False)
+
+        if profile is None:
+            ax.text(0.5, 0.5, _absence_reason(name, row), ha="center",
+                    va="center", transform=ax.transAxes, fontsize=8,
+                    color="firebrick")
+            continue
+
+        if name == "idr_profile":
+            ax.plot(x, profile, color="firebrick", linewidth=1.2,
+                    label="MobiDB-lite consensus")
+            iupred = row.get("idr_profile_iupred")
+            if iupred is not None:
+                ax.plot(x, iupred, color="black", linestyle="--", linewidth=0.9,
+                        label="IUPred3 long")
+                ax.fill_between(x, profile, iupred, color="firebrick",
+                                alpha=0.15, linewidth=0)
+            else:
+                ax.text(0.99, 0.05, "IUPred3 unavailable", ha="right",
+                        va="bottom", transform=ax.transAxes, fontsize=7,
+                        color="firebrick")
+            ax.axhline(0.5, color="gray", linestyle="--", linewidth=0.5)
+            ax.set_ylim(-0.05, 1.05)
+            ax.legend(fontsize=6, loc="upper right", frameon=False, ncol=2)
+
+        elif name == "pipi_profile":
+            mask = row.get("pipi_edge_mask") or [False] * n
+            # Edge residues carry the program's constant filler; draw faint.
+            interior = [v if not m else None for v, m in zip(profile, mask)]
+            edge = [v if m else None for v, m in zip(profile, mask)]
+            ax.plot(x, edge, color="cornflowerblue", alpha=0.3, linewidth=0.9)
+            ax.plot(x, interior, color="cornflowerblue", linewidth=1.2)
+
+        elif name == "pld_profile":
+            ax.plot(x, profile, color="darkorange", linewidth=1.2)
+            ax.axhline(0.5, color="gray", linestyle="--", linewidth=0.5)
+            ax.set_ylim(-0.05, 1.05)
+
+        elif name == "ncpr_profile":
+            ax.bar(x, profile, width=1.0,
+                   color=["royalblue" if v > 0 else "indianred" for v in profile])
+            ax.axhline(0, color="gray", linewidth=0.5)
+
+        elif name == "entropy_profile":
+            ax.plot(x, profile, color="mediumseagreen", linewidth=1.2)
+            for start, end in row.get("seg_regions") or []:
+                ax.axvspan(start, end, color="mediumseagreen", alpha=0.15,
+                           linewidth=0)
+
+        else:
+            ax.plot(x, profile, color=color, linewidth=1.2)
+            if name == "hydrophobicity_profile":
+                ax.axhline(0, color="gray", linewidth=0.5)
+
+    axes[-1].set_xlabel("Residue position", fontsize=9)
+
+    scatter_ax = fig.add_subplot(grid[8])
+    _draw_diagram_of_states(scatter_ax, row)
+
+    caption = (
+        "Windowed profiles (NCPR, hydropathy, entropy) use a 21-residue window "
+        "truncated at the termini (our choice). Entropy is Shannon entropy as an "
+        "LCR proxy; green bands are curated SEG low-complexity regions. PScore's "
+        "per-residue curve is the authors' unvalidated extrapolation of a "
+        "whole-protein score; faint segments are its constant-filler edges. "
+        "Blue shading marks UniProt folded domains, gray marks AlphaFold "
+        "high-pLDDT regions."
+    )
+    fig.text(0.5, 0.012, caption, ha="center", va="bottom", fontsize=6,
+             color="dimgray", wrap=True)
+
+    return fig
+
+
+def _absence_reason(name, row):
+    if name == "idr_profile":
+        return "MobiDB consensus unavailable (IUPred3 shown alone below)"
+    if name == "pipi_profile":
+        return "PScore unavailable for this sequence"
+    if name == "pld_profile":
+        return "PLAAC unavailable for this sequence"
+    return f"{name} unavailable"
+
 
 class InfographicFeatureGroup(FeatureGroup):
     """
-    Renders the MolPhase Infographic based on 6 underlying profiles:
-    1. IDR (Intrinsically Disordered Regions)
-    2. Pi-Pi (Pi interactions)
-    3. PLD (Prion-Like Domains)
-    4. NCPR (Net Charge Per Residue)
-    5. Hydrophobicity
-    6. Entropy (LCRs)
+    Renders the phase-separation infographic: a curated feature track, six
+    per-residue rows, and the Das-Pappu diagram of states.
     """
 
     @classmethod
@@ -23,79 +319,42 @@ class InfographicFeatureGroup(FeatureGroup):
         from mloda.user import Feature
         return {
             Feature(name="gene_id"),
+            Feature(name="protein_sequence"),
+            Feature(name="protein_name"),
+            Feature(name="organism_name"),
+            Feature(name="reviewed"),
+            Feature(name="uniprot_id"),
+            Feature(name="domain_track"),
             Feature(name="idr_profile"),
+            Feature(name="idr_profile_iupred"),
             Feature(name="pipi_profile"),
+            Feature(name="pipi_edge_mask"),
+            Feature(name="pscore_whole"),
             Feature(name="pld_profile"),
             Feature(name="ncpr_profile"),
             Feature(name="hydrophobicity_profile"),
-            Feature(name="entropy_profile")
+            Feature(name="entropy_profile"),
+            Feature(name="seg_regions"),
+            Feature(name="plddt_folded_regions"),
+            Feature(name="phase_separation_curated"),
+            Feature(name="kappa_score"),
+            Feature(name="omega_score"),
+            Feature(name="phase_plot_region"),
+            Feature(name="fraction_positive"),
+            Feature(name="fraction_negative"),
         }
 
     @classmethod
     def calculate_feature(cls, data: pd.DataFrame, features: list) -> pd.DataFrame:
         results = []
 
-        for index, row in data.iterrows():
-            gene_id = row["gene_id"]
-            
-            idr_arr = row["idr_profile"]
-            pipi_arr = row["pipi_profile"]
-            pld_arr = row["pld_profile"]
-            ncpr_arr = row["ncpr_profile"]
-            hydro_arr = row["hydrophobicity_profile"]
-            entropy_arr = row["entropy_profile"]
-
-            if idr_arr is None or len(idr_arr) == 0:
-                results.append(None)
-                continue
-                
-            length = len(idr_arr)
-            x = list(range(1, length + 1))
-
-            fig, axs = plt.subplots(6, 1, figsize=(10, 12), sharex=True)
-            fig.suptitle(f"MolPhase Analysis for {gene_id}", fontsize=16)
-
-            # --- 1. IDR ---
-            axs[0].plot(x, idr_arr, color='firebrick')
-            axs[0].set_ylabel("IDR")
-            axs[0].axhline(y=0.5, color='gray', linestyle='--', linewidth=0.5)
-            axs[0].set_ylim([-0.1, 1.1])
-
-            # --- 2. Pi-Pi ---
-            axs[1].plot(x, pipi_arr, color='cornflowerblue')
-            axs[1].set_ylabel("Pi-Pi")
-
-            # --- 3. PLD ---
-            axs[2].plot(x, pld_arr, color='red')
-            axs[2].set_ylabel("PLD")
-            axs[2].axhline(y=0.5, color='gray', linestyle='--', linewidth=0.5)
-
-            # --- 4. NCPR (Bar chart in the paper) ---
-            axs[3].bar(x, ncpr_arr, color=['royalblue' if val > 0 else 'indianred' for val in ncpr_arr])
-            axs[3].set_ylabel("NCPR")
-
-            # --- 5. Hydrophobicity ---
-            axs[4].plot(x, hydro_arr, color='purple')
-            axs[4].set_ylabel("Hydrophobicity")
-
-            # --- 6. Entropy ---
-            axs[5].plot(x, entropy_arr, color='mediumseagreen')
-            axs[5].set_ylabel("Entropy")
-            axs[5].set_xlabel("Amino Acid Position")
-
-            # Formatting
-            for ax in axs:
-                ax.spines['top'].set_visible(False)
-                ax.spines['right'].set_visible(False)
-
-            plt.tight_layout()
-            
+        for _, row in data.iterrows():
+            fig = build_figure(row)
             # gene_id can be user input; keep the filename filesystem-safe.
-            safe_id = re.sub(r"[^A-Za-z0-9._-]", "_", str(gene_id))
+            safe_id = re.sub(r"[^A-Za-z0-9._-]", "_", str(row["gene_id"]))
             output_path = f"{safe_id}_molphase_profile.png"
-            plt.savefig(output_path, dpi=300)
+            fig.savefig(output_path, dpi=200)
             plt.close(fig)
-            
             results.append(f"Saved infographic as {output_path}")
 
         return pd.Series(results, index=data.index)

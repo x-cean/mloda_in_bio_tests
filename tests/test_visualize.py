@@ -1,0 +1,106 @@
+"""The figure: profile-length validation (9A) and the absence annotations
+that replace the old fabricated curve."""
+
+import matplotlib.pyplot as plt
+import pytest
+
+from bio_plugins.visualize import ProfileLengthError, build_figure
+
+N = 40
+SEQ = "MASNDYTQQATQSYGAYPTQPGQGYSQQSSQPYGQQSYSG"[:N]
+
+
+def _row(**overrides):
+    row = {
+        "gene_id": "FUS",
+        "protein_sequence": SEQ,
+        "protein_name": "RNA-binding protein FUS",
+        "organism_name": "Homo sapiens",
+        "reviewed": True,
+        "uniprot_id": "P35637",
+        "domain_track": [
+            {"type": "Domain", "start": 10, "end": 25, "description": "RRM"},
+            {"type": "Region", "start": 1, "end": 9, "description": "Disordered"},
+        ],
+        "idr_profile": [0.8] * N,
+        "idr_profile_iupred": [0.6] * N,
+        "pipi_profile": [3.7] * N,
+        "pipi_edge_mask": [True] * 5 + [False] * (N - 10) + [True] * 5,
+        "pscore_whole": 13.96,
+        "pld_profile": [0.9] * N,
+        "ncpr_profile": [0.1] * N,
+        "hydrophobicity_profile": [-1.0] * N,
+        "entropy_profile": [0.7] * N,
+        "seg_regions": [[2, 8]],
+        "plddt_folded_regions": [[12, 24]],
+        "phase_separation_curated": ["phasepro"],
+        "kappa_score": 0.1436,
+        "omega_score": 0.3999,
+        "phase_plot_region": 1,
+        "fraction_positive": 0.11,
+        "fraction_negative": 0.09,
+    }
+    row.update(overrides)
+    return row
+
+
+def _close(fig):
+    plt.close(fig)
+
+
+def test_builds_track_six_rows_and_scatter():
+    fig = build_figure(_row())
+    # 1 track + 6 trace rows + 1 scatter
+    assert len(fig.axes) == 8
+    _close(fig)
+
+
+def test_length_mismatch_names_the_offender():
+    with pytest.raises(ProfileLengthError, match="ncpr_profile has 5 values"):
+        build_figure(_row(ncpr_profile=[0.1] * 5))
+
+
+def test_missing_iupred_is_annotated_not_faked():
+    fig = build_figure(_row(idr_profile_iupred=None))
+    texts = [t.get_text() for ax in fig.axes for t in ax.texts]
+    assert "IUPred3 unavailable" in texts
+    _close(fig)
+
+
+def test_missing_consensus_states_the_reason():
+    fig = build_figure(_row(idr_profile=None))
+    texts = " ".join(t.get_text() for ax in fig.axes for t in ax.texts)
+    assert "MobiDB consensus unavailable" in texts
+    _close(fig)
+
+
+def test_missing_pscore_and_plaac_state_reasons():
+    fig = build_figure(_row(pipi_profile=None, pld_profile=None))
+    texts = " ".join(t.get_text() for ax in fig.axes for t in ax.texts)
+    assert "PScore unavailable" in texts
+    assert "PLAAC unavailable" in texts
+    _close(fig)
+
+
+def test_header_carries_identity_and_scores():
+    fig = build_figure(_row())
+    title = fig._suptitle.get_text()
+    for fragment in ["P35637", "Homo sapiens", "reviewed", "40 aa",
+                     "0.144", "0.400", "13.96", "phasepro"]:
+        assert fragment in title
+    _close(fig)
+
+
+def test_undefined_kappa_renders_undefined_not_minus_one():
+    fig = build_figure(_row(kappa_score=None, omega_score=None))
+    title = fig._suptitle.get_text()
+    assert "undefined" in title and "-1" not in title
+    _close(fig)
+
+
+def test_nonstandard_sequence_diagram_says_undefined():
+    fig = build_figure(_row(fraction_positive=None, fraction_negative=None,
+                            phase_plot_region=None))
+    texts = " ".join(t.get_text() for ax in fig.axes for t in ax.texts)
+    assert "undefined" in texts
+    _close(fig)
