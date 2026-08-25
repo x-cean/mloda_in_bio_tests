@@ -18,6 +18,15 @@ ORGANISMS = [
 ]
 
 
+def ask(prompt):
+    """input() that exits cleanly on EOF (piped or closed stdin)."""
+    try:
+        return input(prompt).strip()
+    except EOFError:
+        print("\nNo input available. Exiting.")
+        sys.exit(1)
+
+
 def print_banner():
     print("="*60)
     print("      Welcome to the MLODA Bio-Pipeline CLI")
@@ -39,13 +48,13 @@ def ask_organism():
     print(f"{len(ORGANISMS) + 1}: Other (enter an NCBI taxon id)")
     print("Enter: no filter")
 
-    choice = input("\nOrganism [no filter]: ").strip()
+    choice = ask("\nOrganism [no filter]: ")
     if not choice:
         return None
     if choice.isdigit() and 1 <= int(choice) <= len(ORGANISMS):
         return ORGANISMS[int(choice) - 1][0]
     if choice == str(len(ORGANISMS) + 1):
-        taxid = input("NCBI taxon id: ").strip()
+        taxid = ask("NCBI taxon id: ")
         return taxid or None
     # Tolerate a raw taxon id typed directly at the first prompt.
     if choice.isdigit():
@@ -74,7 +83,7 @@ def resolve_symbol_interactive(symbol, organism_id):
     for i, c in enumerate(candidates, 1):
         print(f"{i}: {c['accession']:<10} {c['organism']:<35} {c['name']}")
 
-    pick = input("\nChoose an entry number: ").strip()
+    pick = ask("\nChoose an entry number: ")
     if not (pick.isdigit() and 1 <= int(pick) <= len(candidates)):
         print("Invalid choice. Exiting.")
         sys.exit(1)
@@ -98,13 +107,13 @@ def main():
     print("1: Gene Symbol (e.g., FUS, TP53)")
     print("2: UniProt Accession ID (e.g., P04637)")
 
-    choice = input("\nEnter choice (1 or 2): ").strip()
+    choice = ask("\nEnter choice (1 or 2): ")
 
     if choice not in ['1', '2']:
         print("Invalid choice. Exiting.")
         sys.exit(1)
 
-    identifier = input("\nEnter the ID: ").strip()
+    identifier = ask("\nEnter the ID: ")
     if not identifier:
         print("ID cannot be empty. Exiting.")
         sys.exit(1)
