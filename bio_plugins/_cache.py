@@ -1,0 +1,57 @@
+"""On-disk cache for raw API responses.
+
+A full run costs 5-17s and it is all network; the compute loops are
+milliseconds. Caching the raw JSON per (source, accession) makes every run
+after the first instant and lets the pipeline iterate offline. The cache
+stores exactly what the API returned, before any parsing decisions, so a
+parser change never requires a refetch.
+
+Layout: .mloda_cache/<source>/<key>.json next to the repo root (independent
+of CWD). The directory is gitignored. cli.py's --refresh flag calls
+set_refresh(True) to bypass reads for one run; writes still happen.
+"""
+
+import json
+import os
+import re
+from pathlib import Path
+
+from ._http import get_json
+
+CACHE_DIR = Path(__file__).resolve().parent.parent / ".mloda_cache"
+
+_refresh = False
+
+
+def set_refresh(value: bool) -> None:
+    """When True, ignore existing cache entries (still writes fresh ones)."""
+    global _refresh
+    _refresh = bool(value)
+
+
+def _safe_key(key: str) -> str:
+    # Accessions are alphanumeric, but gene symbols are user input.
+    return re.sub(r"[^A-Za-z0-9._-]", "_", key)
+
+
+def cached_get_json(source: str, key: str, url: str):
+    """get_json(url), cached under (source, key).
+
+    Only successful responses are ever cached (get_json raises otherwise),
+    so a cache hit is always a previously valid body.
+    """
+    path = CACHE_DIR / _safe_key(source) / (_safe_key(key) + ".json")
+
+    if not _refresh and path.is_file():
+        with open(path) as fh:
+            return json.load(fh)
+
+    data = get_json(url)
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w") as fh:
+        json.dump(data, fh)
+    os.replace(tmp, path)
+
+    return data
