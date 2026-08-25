@@ -6,6 +6,7 @@ import pytest
 
 from bio_plugins.pscore import (
     PSCORE_DIR,
+    PScoreAlignmentError,
     PScoreError,
     PScoreFeatureGroup,
     parse_residue_scores,
@@ -95,3 +96,22 @@ def test_real_program_on_fus_matches_published_run():
     assert len(profile) == 526
     assert profile[22] == pytest.approx(3.588, abs=0.001)  # pos 22 -> residue 23
     assert profile[0] is None and profile[524] is None and profile[525] is None
+
+
+def test_missing_dbs_annotates_panel_instead_of_crashing(monkeypatch, capsys):
+    """A fresh clone has no DBS data (135MB, gitignored). That must cost
+    panel 2, not the whole figure."""
+    monkeypatch.setattr("bio_plugins.pscore.PSCORE_DIR", __import__("pathlib").Path("/nonexistent"))
+    data = pd.DataFrame({"protein_sequence": [SEQ], "uniprot_id": ["P1"]})
+    row = PScoreFeatureGroup.calculate_feature(data, []).iloc[0]
+    assert row["pipi_profile"] is None
+    assert "DBS data directory missing" in capsys.readouterr().out
+
+
+def test_alignment_failure_is_never_swallowed(monkeypatch):
+    """A broken residue mapping must crash, not silently drop the panel."""
+    monkeypatch.setattr("bio_plugins.pscore.run_pscore",
+                        lambda seq, name: _line(3, "W", 4.1))
+    data = pd.DataFrame({"protein_sequence": [SEQ], "uniprot_id": ["P1"]})
+    with pytest.raises(PScoreAlignmentError):
+        PScoreFeatureGroup.calculate_feature(data, [])

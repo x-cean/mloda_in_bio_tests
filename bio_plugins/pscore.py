@@ -36,13 +36,29 @@ TIMEOUT_S = 120
 
 
 class PScoreError(RuntimeError):
-    """The PScore subprocess failed, or its output failed validation."""
+    """Base for PScore failures."""
+
+
+class PScoreUnavailable(PScoreError):
+    """The tool could not run here (missing data, timeout, bad exit).
+
+    An environment problem, not a data problem: the panel says so and the
+    rest of the figure is still worth drawing.
+    """
+
+
+class PScoreAlignmentError(PScoreError):
+    """The output did not line up with the sequence.
+
+    A correctness problem: never degraded, always raised, because a
+    silently dropped panel would hide a broken residue mapping.
+    """
 
 
 def run_pscore(sequence: str, name: str) -> str:
     """Run the vendored predictor on one sequence; return raw stdout."""
     if not (PSCORE_DIR / "DBS").is_dir():
-        raise PScoreError(
+        raise PScoreUnavailable(
             f"PScore DBS data directory missing at {PSCORE_DIR / 'DBS'}; "
             "see SETUP.md (Vendored tools)."
         )
@@ -62,12 +78,12 @@ def run_pscore(sequence: str, name: str) -> str:
             timeout=TIMEOUT_S,
         )
     except subprocess.TimeoutExpired:
-        raise PScoreError(f"PScore timed out after {TIMEOUT_S}s for {name}")
+        raise PScoreUnavailable(f"PScore timed out after {TIMEOUT_S}s for {name}")
     finally:
         Path(fasta_path).unlink(missing_ok=True)
 
     if completed.returncode != 0:
-        raise PScoreError(
+        raise PScoreUnavailable(
             f"PScore exited {completed.returncode} for {name}: "
             f"{completed.stderr.strip()[:500]}"
         )
@@ -78,7 +94,7 @@ def parse_residue_scores(text: str, sequence: str):
     """Parse -residue_scores output into (profile, edge_mask, whole_score).
 
     profile has exactly len(sequence) entries; unscored residues are None.
-    Raises PScoreError if the reported letters do not align at shift +1.
+    Raises PScoreAlignmentError if the letters do not align at shift +1.
     """
     n = len(sequence)
     profile = [None] * n
@@ -90,11 +106,11 @@ def parse_residue_scores(text: str, sequence: str):
             position, letter, score = int(parts[1]), parts[2], float(parts[3])
             index = position  # position p -> residue p+1 -> 0-based index p
             if index >= n:
-                raise PScoreError(
+                raise PScoreAlignmentError(
                     f"PScore position {position} exceeds sequence length {n}"
                 )
             if sequence[index] != letter:
-                raise PScoreError(
+                raise PScoreAlignmentError(
                     f"PScore letter mismatch at position {position}: program "
                     f"says {letter}, sequence residue {index + 1} is "
                     f"{sequence[index]} (off-by-one mapping broken?)"
@@ -158,7 +174,18 @@ class PScoreFeatureGroup(FeatureGroup):
 
             cached = cache_read("pscore", uid)
             if cached is None:
-                text = run_pscore(seq, uid)
+                try:
+                    text = run_pscore(seq, uid)
+                except PScoreUnavailable as exc:
+                    # Environment problem (no DBS data, timeout, bad exit):
+                    # annotate panel 2 and keep the other six. An
+                    # AlignmentError is NOT caught — that means the residue
+                    # mapping is broken and must not be drawn or hidden.
+                    print(f"Warning: {exc}")
+                    profiles.append(None)
+                    masks.append(None)
+                    wholes.append(None)
+                    continue
                 profile, mask, whole = parse_residue_scores(text, seq)
                 cached = {"profile": profile, "edge_mask": mask, "whole": whole}
                 cache_write("pscore", uid, cached)

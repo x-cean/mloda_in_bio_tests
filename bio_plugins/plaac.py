@@ -27,18 +27,30 @@ TIMEOUT_S = 120
 
 
 class PlaacError(RuntimeError):
-    """The PLAAC subprocess failed, or its output failed validation."""
+    """Base for PLAAC failures."""
+
+
+class PlaacUnavailable(PlaacError):
+    """The tool could not run here (no JRE, missing JAR, timeout, bad exit).
+
+    An environment problem: panel 3 says so and the rest of the figure is
+    still drawn.
+    """
+
+
+class PlaacAlignmentError(PlaacError):
+    """The output did not line up with the sequence — always raised."""
 
 
 def run_plaac(sequence: str, name: str) -> str:
     """Run the vendored PLAAC JAR on one sequence; return raw stdout."""
     if shutil.which("java") is None:
-        raise PlaacError(
+        raise PlaacUnavailable(
             "No Java runtime on PATH; PLAAC needs one "
             "(sudo apt install default-jre, see SETUP.md)."
         )
     if not PLAAC_JAR.is_file():
-        raise PlaacError(f"PLAAC JAR missing at {PLAAC_JAR}; see SETUP.md.")
+        raise PlaacUnavailable(f"PLAAC JAR missing at {PLAAC_JAR}; see SETUP.md.")
 
     with tempfile.NamedTemporaryFile(
         "w", suffix=".fasta", prefix="plaac_", delete=False
@@ -54,12 +66,12 @@ def run_plaac(sequence: str, name: str) -> str:
             timeout=TIMEOUT_S,
         )
     except subprocess.TimeoutExpired:
-        raise PlaacError(f"PLAAC timed out after {TIMEOUT_S}s for {name}")
+        raise PlaacUnavailable(f"PLAAC timed out after {TIMEOUT_S}s for {name}")
     finally:
         Path(fasta_path).unlink(missing_ok=True)
 
     if completed.returncode != 0:
-        raise PlaacError(
+        raise PlaacUnavailable(
             f"PLAAC exited {completed.returncode} for {name}: "
             f"{completed.stderr.strip()[:500]}"
         )
@@ -79,7 +91,7 @@ def parse_prd_posterior(text: str, sequence: str):
             if fields[0] == "ORDER":
                 header = {name: i for i, name in enumerate(fields)}
                 if "HMM.PrD-like" not in header:
-                    raise PlaacError(
+                    raise PlaacAlignmentError(
                         "PLAAC output has no HMM.PrD-like column; "
                         "was -p all passed?"
                     )
@@ -89,7 +101,7 @@ def parse_prd_posterior(text: str, sequence: str):
         letter = fields[header["AA"]]
         index = position - 1  # AANUM is 1-based and NOT shifted (unlike PScore)
         if index >= len(sequence) or sequence[index] != letter:
-            raise PlaacError(
+            raise PlaacAlignmentError(
                 f"PLAAC letter mismatch at residue {position}: program says "
                 f"{letter}, sequence has "
                 f"{sequence[index] if index < len(sequence) else 'nothing'}."
@@ -98,10 +110,10 @@ def parse_prd_posterior(text: str, sequence: str):
         profile[index] = None if value == "NaN" else float(value)
 
     if header is None:
-        raise PlaacError("PLAAC output contained no per-residue table.")
+        raise PlaacAlignmentError("PLAAC output contained no per-residue table.")
     missing = sum(1 for v in profile if v is None)
     if missing:
-        raise PlaacError(
+        raise PlaacAlignmentError(
             f"PLAAC scored only {len(sequence) - missing}/{len(sequence)} residues."
         )
     return profile
@@ -137,7 +149,14 @@ class PlaacFeatureGroup(FeatureGroup):
 
             cached = cache_read("plaac", uid)
             if cached is None:
-                text = run_plaac(seq, uid)
+                try:
+                    text = run_plaac(seq, uid)
+                except PlaacUnavailable as exc:
+                    # No JRE / no JAR / timeout: annotate panel 3, keep the
+                    # rest. AlignmentError is not caught.
+                    print(f"Warning: {exc}")
+                    profiles.append(None)
+                    continue
                 cached = {"profile": parse_prd_posterior(text, seq)}
                 cache_write("plaac", uid, cached)
             profiles.append(cached["profile"])

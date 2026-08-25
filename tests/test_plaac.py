@@ -8,6 +8,7 @@ import pytest
 
 from bio_plugins.plaac import (
     PLAAC_JAR,
+    PlaacAlignmentError,
     PlaacError,
     PlaacFeatureGroup,
     parse_prd_posterior,
@@ -85,3 +86,19 @@ def test_real_jar_on_fus_finds_the_prion_like_domain():
     assert all(0.0 <= v <= 1.0 for v in profile)
     assert profile[99] > 0.99   # residue 100, inside the N-terminal PLD
     assert profile[299] < 0.01  # residue 300, inside the RRM
+
+
+def test_missing_java_annotates_panel_instead_of_crashing(monkeypatch, capsys):
+    monkeypatch.setattr("bio_plugins.plaac.shutil.which", lambda _: None)
+    data = pd.DataFrame({"protein_sequence": [SEQ], "uniprot_id": ["P1"]})
+    row = PlaacFeatureGroup.calculate_feature(data, []).iloc[0]
+    assert row["pld_profile"] is None
+    assert "No Java runtime" in capsys.readouterr().out
+
+
+def test_alignment_failure_is_never_swallowed(monkeypatch):
+    monkeypatch.setattr("bio_plugins.plaac.run_plaac",
+                        lambda seq, name: _canned([_row(1, "W", 0.9)]))
+    data = pd.DataFrame({"protein_sequence": [SEQ], "uniprot_id": ["P1"]})
+    with pytest.raises(PlaacAlignmentError):
+        PlaacFeatureGroup.calculate_feature(data, [])
