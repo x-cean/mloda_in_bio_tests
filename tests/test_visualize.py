@@ -55,6 +55,32 @@ def test_builds_track_six_rows_and_scatter():
     _close(fig)
 
 
+def test_residue_axis_keeps_its_tick_labels():
+    """Regression: blanking the track's labels used to blank every shared row,
+    leaving the figure with no residue numbers anywhere."""
+    fig = build_figure(_row())
+    fig.canvas.draw()  # tick labels are not populated until a draw
+    bottom_row = fig.axes[6]  # last trace row
+    assert bottom_row.get_xlabel() == "Residue position"
+    labels = bottom_row.get_xticklabels()
+    assert labels and labels[0].get_visible()
+    assert any(t.get_text() for t in labels)
+    # ...and the track above it stays unlabelled.
+    assert not any(t.get_visible() and t.get_text()
+                   for t in fig.axes[0].get_xticklabels())
+    _close(fig)
+
+
+def test_long_track_labels_are_truncated_to_their_bar():
+    fig = build_figure(_row(domain_track=[
+        {"type": "Domain", "start": 10, "end": 14,
+         "description": "A very long domain description"},
+    ]))
+    label = [t.get_text() for t in fig.axes[0].texts]
+    assert all(len(t) <= 4 for t in label), label
+    _close(fig)
+
+
 def test_length_mismatch_names_the_offender():
     with pytest.raises(ProfileLengthError, match="ncpr_profile has 5 values"):
         build_figure(_row(ncpr_profile=[0.1] * 5))

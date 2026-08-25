@@ -139,10 +139,16 @@ def _draw_track(ax, track, n_residues):
         width = span["end"] - span["start"] + 1
         ax.broken_barh([(span["start"], width)], (i + 0.15, 0.7),
                        facecolors=color, alpha=0.75)
-        if width > n_residues * 0.04:
-            ax.text(span["start"] + width / 2, i + 0.5,
-                    span["description"] or span["type"],
-                    ha="center", va="center", fontsize=6, color="white")
+        label = span["description"] or span["type"]
+        # ~1.8 residues per character at this font size and figure width;
+        # anything longer would spill past its bar into the neighbours.
+        fits = int(width / 1.8)
+        if fits >= 4:
+            if len(label) > fits:
+                label = label[: max(1, fits - 1)] + "…"
+            ax.text(span["start"] + width / 2, i + 0.5, label,
+                    ha="center", va="center", fontsize=6, color="white",
+                    clip_on=True)
 
 
 def _shade_folded(ax, track, plddt_regions):
@@ -210,7 +216,10 @@ def build_figure(row):
 
     track_ax = fig.add_subplot(grid[0])
     _draw_track(track_ax, track, n)
-    track_ax.set_xticklabels([])
+    # labelbottom, NOT set_xticklabels([]): with sharex the formatter is
+    # shared, so blanking labels here would blank the residue axis on every
+    # row below.
+    track_ax.tick_params(labelbottom=False)
 
     axes = []
     for i, (name, label, color) in enumerate(TRACE_ROWS):
@@ -220,6 +229,8 @@ def build_figure(row):
         _shade_folded(ax, track, plddt)
         ax.set_ylabel(label, fontsize=8)
         ax.tick_params(labelsize=7)
+        if i < len(TRACE_ROWS) - 1:
+            ax.tick_params(labelbottom=False)
         for side in ("top", "right"):
             ax.spines[side].set_visible(False)
 
@@ -244,7 +255,10 @@ def build_figure(row):
                         color="firebrick")
             ax.axhline(0.5, color="gray", linestyle="--", linewidth=0.5)
             ax.set_ylim(-0.05, 1.05)
-            ax.legend(fontsize=6, loc="upper right", frameon=False, ncol=2)
+            # Above the axes: the curves themselves live in the top-right
+            # corner for disordered proteins, which is most of them here.
+            ax.legend(fontsize=6, ncol=2, frameon=False,
+                      loc="lower right", bbox_to_anchor=(1.0, 1.0))
 
         elif name == "pipi_profile":
             mask = row.get("pipi_edge_mask") or [False] * n
