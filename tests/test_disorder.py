@@ -99,3 +99,16 @@ def test_window_profiles_still_length_of_sequence():
     # not zeroed. SEQ starts with M K Q R D... -> window MKQRDSGY (whole seq),
     # charges: K,R positive, D negative -> (2-1)/8.
     assert row["ncpr_profile"][0] == pytest.approx((2 - 1) / 8)
+
+
+@responses.activate
+def test_r5_histidine_never_counts_as_charged():
+    his_seq = "MHHHHGGG"  # His-rich, no R/K/D/E
+    responses.get(MOBIDB_URL, json=_mobidb_body(scores=[0.9] * 8))
+    responses.get(
+        "https://iupred3.elte.hu/iupred3/long/P00001.json",
+        json={"iupred2": [0.2] * 8, "sequence": his_seq},
+    )
+    data = pd.DataFrame({"protein_sequence": [his_seq], "uniprot_id": ["P00001"]})
+    row = MolPhaseFeaturesFeatureGroup.calculate_feature(data, []).iloc[0]
+    assert all(v == 0.0 for v in row["ncpr_profile"])

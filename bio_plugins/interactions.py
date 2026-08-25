@@ -1,18 +1,41 @@
 import pandas as pd
+from localcider.sequenceParameters import SequenceParameters
 from mloda.provider import FeatureGroup
 
 from ._windows import sliding_windows
 
+# localCIDER raises SequenceException on anything outside the standard 20
+# (real reviewed human proteins do contain U/X/B: P49908 has 10 U), so the
+# alphabet is checked up front and the whole panel is skipped with a reason
+# instead of crashing the run.
+STANDARD_AAS = frozenset("ACDEFGHIKLMNPQRSTVWY")
+
+
 class ChargePatternFeatureGroup(FeatureGroup):
     """
-    Computes Kappa and Omega charge patterns for the entire sequence (single score per protein).
-    Kappa: Degree of mixing of charged amino acids along the sequence.
-    Omega: Degree of mixing of charged residues plus proline.
+    Whole-sequence charge patterning via localCIDER (Holehouse et al. 2017):
+    - kappa_score: charge asymmetry vs a permuted-sequence ensemble
+      (Das & Pappu 2013)
+    - omega_score: patterning of proline AND charged residues
+      (Martin et al. 2016) — a different parameter, computed separately
+    - phase_plot_region: Das-Pappu diagram-of-states class (1-5)
+    - fraction_positive / fraction_negative: the diagram's coordinates
+
+    localCIDER's -1 sentinel (no charged residues) is stored as None so the
+    figure renders "undefined", never the number -1.
     """
+
+    PROVIDES = [
+        "kappa_score",
+        "omega_score",
+        "phase_plot_region",
+        "fraction_positive",
+        "fraction_negative",
+    ]
 
     @classmethod
     def match_feature_group_criteria(cls, feature_name: str, *args, **kwargs) -> bool:
-        return feature_name in ["kappa_score", "omega_score"]
+        return feature_name in cls.PROVIDES
 
     def input_features(self, options, feature_name):
         from mloda.user import Feature
@@ -20,21 +43,48 @@ class ChargePatternFeatureGroup(FeatureGroup):
 
     @classmethod
     def calculate_feature(cls, data: pd.DataFrame, features: list) -> pd.DataFrame:
-        # For simplicity in this demo, we'll return a mock calculated score since the true 
-        # Kappa/Omega calculation algorithm is complex and involves comparing to 
-        # sequence permuted ensembles (Das and Pappu, 2013).
-        results = []
+        results = {name: [] for name in cls.PROVIDES}
+
         for seq in data["protein_sequence"]:
             if not isinstance(seq, str) or len(seq) == 0:
-                results.append(None)
+                raise ValueError(
+                    "Empty sequence reached the charge-pattern group; "
+                    "the sequence group should have raised earlier."
+                )
+
+            nonstandard = set(seq) - STANDARD_AAS
+            if nonstandard:
+                print(
+                    f"Warning: sequence contains non-standard residues "
+                    f"{sorted(nonstandard)}; charge patterning skipped "
+                    f"(localCIDER cannot score them)."
+                )
+                for name in cls.PROVIDES:
+                    results[name].append(None)
                 continue
-                
-            # Mock value - higher means more localized charge blocks
-            # We assign to all features requested (usually just kappa or omega)
-            results.append(0.35)
-                
-        data["kappa_score"] = results
-        data["omega_score"] = results
+
+            params = SequenceParameters(seq)
+
+            kappa = params.get_kappa()
+            if kappa == -1:
+                print("Note: kappa undefined for this sequence "
+                      "(localCIDER sentinel; e.g. no charged residues).")
+                kappa = None
+
+            omega = params.get_Omega()
+            if omega == -1:
+                print("Note: omega undefined for this sequence "
+                      "(localCIDER sentinel).")
+                omega = None
+
+            results["kappa_score"].append(kappa)
+            results["omega_score"].append(omega)
+            results["phase_plot_region"].append(params.get_phasePlotRegion())
+            results["fraction_positive"].append(params.get_fraction_positive())
+            results["fraction_negative"].append(params.get_fraction_negative())
+
+        for name, values in results.items():
+            data[name] = values
         return data
 
 class InteractionsFeatureGroup(FeatureGroup):
