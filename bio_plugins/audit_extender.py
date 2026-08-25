@@ -1,41 +1,59 @@
 import logging
+import time
 from typing import Any, Set
+
 from mloda.core.abstract_plugins.function_extender import Extender, ExtenderHook
 
-# Set up basic logging to write to a file
-logging.basicConfig(
-    filename='mloda_audit_trace.log',
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
+LOG_FILE = "mloda_audit_trace.log"
+
 logger = logging.getLogger("MLODA_Audit")
+
+
+def _ensure_handler() -> None:
+    # Attached on first use, not at import: importing bio_plugins must not
+    # create files or reconfigure the root logger (the old module-level
+    # basicConfig call did both).
+    if not logger.handlers:
+        handler = logging.FileHandler(LOG_FILE)
+        handler.setFormatter(
+            logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+        )
+        logger.addHandler(handler)
+        logger.setLevel(logging.INFO)
+        logger.propagate = False
+
 
 class ComplianceAuditExtender(Extender):
     """
     An mloda Extender that automatically intercepts every feature calculation
     across the entire DAG to log execution times, data access, and lineage.
     """
-    
+
     def wraps(self) -> Set[ExtenderHook]:
         # We want to hook in around feature calculations
         return {ExtenderHook.FEATURE_GROUP_CALCULATE_FEATURE}
 
     def __call__(self, func: Any, *args: Any, **kwargs: Any) -> Any:
-        
-        # We can extract the feature group class and the features if possible
-        # from kwargs/args, but since we are wrapping the dynamic call, 
-        # we will at least log the function executing.
-        
-        logger.info(
-            f"[START RUN] Executing {func.__name__} in {func.__module__}"
-        )
-        
-        # Yield control back to MLODA to actually run the plugin computations 
+        _ensure_handler()
+
+        # __qualname__ carries the class, so the two groups living in
+        # interactions.py produce distinct trace lines; __name__ alone is
+        # "calculate_feature" for every node in the DAG.
+        name = getattr(func, "__qualname__", func.__name__)
+
+        logger.info(f"[START RUN] Executing {name} in {func.__module__}")
+        started = time.perf_counter()
+
         result = func(*args, **kwargs)
-        
-        # POST-CALCULATION LOGGING
+
+        elapsed = time.perf_counter() - started
+        try:
+            rows = len(result)
+        except TypeError:
+            rows = "?"
         logger.info(
-            f"[SUCCESS] Execution of {func.__name__} completed returning {type(result)}."
+            f"[SUCCESS] {name} completed in {elapsed:.3f}s "
+            f"returning {type(result).__name__} ({rows} rows)."
         )
 
         return result
