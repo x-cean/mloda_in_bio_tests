@@ -5,6 +5,8 @@ import math
 from mloda.provider import FeatureGroup
 import requests
 
+from ._windows import sliding_windows
+
 class MolPhaseFeaturesFeatureGroup(FeatureGroup):
     """
     Computes per-residue MolPhase features based on the amino acid sequence:
@@ -75,11 +77,7 @@ class MolPhaseFeaturesFeatureGroup(FeatureGroup):
             ncpr_arr = []
             pld_arr = []
 
-            for i in range(len(seq)):
-                # Handle window boundaries
-                start = max(0, i - half_window)
-                end = min(len(seq), i + half_window + 1)
-                window = seq[start:end]
+            for window in sliding_windows(seq, window_size):
                 window_len = len(window)
 
                 # Entropy (Complexity)

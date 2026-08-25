@@ -1,6 +1,8 @@
 import pandas as pd
 from mloda.provider import FeatureGroup
 
+from ._windows import sliding_windows
+
 class ChargePatternFeatureGroup(FeatureGroup):
     """
     Computes Kappa and Omega charge patterns for the entire sequence (single score per protein).
@@ -53,8 +55,7 @@ class InteractionsFeatureGroup(FeatureGroup):
     def calculate_feature(cls, data: pd.DataFrame, features: list) -> pd.DataFrame:
         print(f"[{cls.__name__}] Recieved data type: {type(data)}")
         window_size = 21
-        half_window = window_size // 2
-        
+
         # Kyte-Doolittle scale
         kd_scale = {
             'A': 1.8, 'R': -4.5, 'N': -3.5, 'D': -3.5, 'C': 2.5,
@@ -78,10 +79,7 @@ class InteractionsFeatureGroup(FeatureGroup):
             hydro_arr = []
             pipi_arr = []
 
-            for i in range(len(seq)):
-                start = max(0, i - half_window)
-                end = min(len(seq), i + half_window + 1)
-                window = seq[start:end]
+            for window in sliding_windows(seq, window_size):
                 window_len = len(window)
 
                 # Hydrophobicity
