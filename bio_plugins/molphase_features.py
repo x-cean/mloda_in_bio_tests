@@ -26,7 +26,8 @@ class MolPhaseFeaturesFeatureGroup(FeatureGroup):
     - entropy_profile: Shannon entropy / log2(20) (SEG's K2 quantity)
     - ncpr_profile: (R+K - D+E)/window over truncated windows (Das-Pappu
       convention; see _windows for why this stays hand-rolled)
-    - pld_profile: N/Q/Y/G/S fraction heuristic (PLAAC replaces this)
+
+    pld_profile moved to PlaacFeatureGroup (the real HMM).
 
     Disorder failures degrade symmetrically and loudly: one source down means
     its column is None and the figure annotates the absence; both down is a
@@ -38,7 +39,6 @@ class MolPhaseFeaturesFeatureGroup(FeatureGroup):
         "idr_profile_iupred",
         "entropy_profile",
         "ncpr_profile",
-        "pld_profile",
         "plddt_folded_regions",
         "seg_regions",
         "phase_separation_curated",
@@ -56,10 +56,7 @@ class MolPhaseFeaturesFeatureGroup(FeatureGroup):
     def calculate_feature(cls, data: pd.DataFrame, features: list) -> pd.DataFrame:
         results = {name: [] for name in cls.PROVIDES}
 
-        window_size = 21  # our choice for entropy/NCPR/PLD; stated in the caption
-
-        # Simplistic Prion-Like Domain rich amino acids
-        pld_aas = set(['N', 'Q', 'Y', 'G', 'S'])
+        window_size = 21  # our choice for entropy/NCPR; stated in the caption
 
         for seq, uid in zip(data["protein_sequence"], data["uniprot_id"]):
             if not isinstance(seq, str) or len(seq) == 0:
@@ -82,7 +79,6 @@ class MolPhaseFeaturesFeatureGroup(FeatureGroup):
 
             entropy_arr = []
             ncpr_arr = []
-            pld_arr = []
 
             for window in sliding_windows(seq, window_size):
                 window_len = len(window)
@@ -100,15 +96,10 @@ class MolPhaseFeaturesFeatureGroup(FeatureGroup):
                 neg = counts['D'] + counts['E']
                 ncpr_arr.append((pos - neg) / window_len)
 
-                # PLD (Prion-Like)
-                pld_count = sum(1 for aa in window if aa in pld_aas)
-                pld_arr.append(pld_count / window_len)
-
             results["idr_profile"].append(consensus)
             results["idr_profile_iupred"].append(iupred)
             results["entropy_profile"].append(entropy_arr)
             results["ncpr_profile"].append(ncpr_arr)
-            results["pld_profile"].append(pld_arr)
             results["plddt_folded_regions"].append(plddt_regions)
             results["seg_regions"].append(seg_regions)
             results["phase_separation_curated"].append(curated)

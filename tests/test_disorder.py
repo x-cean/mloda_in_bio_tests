@@ -93,7 +93,7 @@ def test_window_profiles_still_length_of_sequence():
     responses.get(MOBIDB_URL, json=_mobidb_body(scores=[0.9] * 8))
     responses.get(IUPRED_URL, json={"iupred2": [0.2] * 8, "sequence": SEQ})
     row = MolPhaseFeaturesFeatureGroup.calculate_feature(_frame(), []).iloc[0]
-    for name in ("entropy_profile", "ncpr_profile", "pld_profile"):
+    for name in ("entropy_profile", "ncpr_profile"):
         assert len(row[name]) == len(SEQ)
     # R4 flavor: NCPR at the N-terminus is computed over a truncated window,
     # not zeroed. SEQ starts with M K Q R D... -> window MKQRDSGY (whole seq),
