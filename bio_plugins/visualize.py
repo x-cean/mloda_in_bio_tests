@@ -1,6 +1,7 @@
+import re
+
 import pandas as pd
 import matplotlib.pyplot as plt
-import os
 from mloda.provider import FeatureGroup
 
 class InfographicFeatureGroup(FeatureGroup):
@@ -32,7 +33,6 @@ class InfographicFeatureGroup(FeatureGroup):
 
     @classmethod
     def calculate_feature(cls, data: pd.DataFrame, features: list) -> pd.DataFrame:
-        print(f"[{cls.__name__}] Recieved data type: {type(data)}")
         results = []
 
         for index, row in data.iterrows():
@@ -90,7 +90,9 @@ class InfographicFeatureGroup(FeatureGroup):
 
             plt.tight_layout()
             
-            output_path = f"{gene_id}_molphase_profile.png"
+            # gene_id can be user input; keep the filename filesystem-safe.
+            safe_id = re.sub(r"[^A-Za-z0-9._-]", "_", str(gene_id))
+            output_path = f"{safe_id}_molphase_profile.png"
             plt.savefig(output_path, dpi=300)
             plt.close(fig)
             

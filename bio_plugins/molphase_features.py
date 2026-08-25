@@ -26,7 +26,6 @@ class MolPhaseFeaturesFeatureGroup(FeatureGroup):
 
     @classmethod
     def calculate_feature(cls, data: pd.DataFrame, features: list) -> pd.DataFrame:
-        print(f"[{cls.__name__}] Recieved data type: {type(data)}")
         # We will compute all 4 features at once since they share the same iteration
         # loop, and return the specific one requested.
         results_idr = []

@@ -20,7 +20,6 @@ class ChargePatternFeatureGroup(FeatureGroup):
 
     @classmethod
     def calculate_feature(cls, data: pd.DataFrame, features: list) -> pd.DataFrame:
-        print(f"[{cls.__name__}] Recieved data type: {type(data)}")
         # For simplicity in this demo, we'll return a mock calculated score since the true 
         # Kappa/Omega calculation algorithm is complex and involves comparing to 
         # sequence permuted ensembles (Das and Pappu, 2013).
@@ -53,7 +52,6 @@ class InteractionsFeatureGroup(FeatureGroup):
 
     @classmethod
     def calculate_feature(cls, data: pd.DataFrame, features: list) -> pd.DataFrame:
-        print(f"[{cls.__name__}] Recieved data type: {type(data)}")
         window_size = 21
 
         # Kyte-Doolittle scale
