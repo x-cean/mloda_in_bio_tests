@@ -31,7 +31,7 @@ curl -fL -o /tmp/pscore.tgz \
 tar -xzf /tmp/pscore.tgz -C /tmp
 mv /tmp/SourceCodeS2/DBS vendor/pscore/DBS
 
-.venv/bin/python -m pytest tests/     # 67 tests, ~7s
+.venv/bin/python -m pytest tests/     # 63 tests, ~7s
 ```
 
 ## Running

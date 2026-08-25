@@ -35,7 +35,9 @@ else
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
   echo "downloading the eLife 31486 supplement (~26 MB)..."
-  curl -fL --progress-bar -o "$tmp/pscore.tgz" "$PSCORE_TGZ_URL"
+  # progress bar only on a terminal; it renders as line noise in logs
+  if [ -t 1 ]; then curl_progress=(--progress-bar); else curl_progress=(-sS); fi
+  curl -fL "${curl_progress[@]}" -o "$tmp/pscore.tgz" "$PSCORE_TGZ_URL"
   tar -xzf "$tmp/pscore.tgz" -C "$tmp"
   src=$(find "$tmp" -maxdepth 3 -type d -name DBS | head -1)
   [ -n "$src" ] || { echo "ERROR: no DBS directory inside the archive" >&2; exit 1; }
@@ -51,9 +53,10 @@ cat <<'DONE'
 
 Setup complete. Generate the FUS figure with:
 
-    .venv/bin/python main.py FUS
+    .venv/bin/python main.py --uniprot P35637
 
-...or interactively:
+A bare symbol can match many species, so pass an accession or an organism:
 
-    .venv/bin/python cli.py
+    .venv/bin/python main.py FUS --organism 9606
+    .venv/bin/python cli.py            # interactive, prompts for organism
 DONE
