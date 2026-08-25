@@ -209,4 +209,4 @@ __marimo__/
 
 # MolPhase pipeline
 .mloda_cache/
-vendor/pscore/dbs/
+vendor/pscore/DBS/

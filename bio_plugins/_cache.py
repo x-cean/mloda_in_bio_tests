@@ -34,24 +34,36 @@ def _safe_key(key: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]", "_", key)
 
 
-def cached_get_json(source: str, key: str, url: str):
-    """get_json(url), cached under (source, key).
+def _path(source: str, key: str):
+    return CACHE_DIR / _safe_key(source) / (_safe_key(key) + ".json")
 
-    Only successful responses are ever cached (get_json raises otherwise),
-    so a cache hit is always a previously valid body.
-    """
-    path = CACHE_DIR / _safe_key(source) / (_safe_key(key) + ".json")
 
+def cache_read(source: str, key: str):
+    """Return the cached value, or None on miss (or when refreshing)."""
+    path = _path(source, key)
     if not _refresh and path.is_file():
         with open(path) as fh:
             return json.load(fh)
+    return None
 
-    data = get_json(url)
 
+def cache_write(source: str, key: str, data) -> None:
+    path = _path(source, key)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     with open(tmp, "w") as fh:
         json.dump(data, fh)
     os.replace(tmp, path)
 
+
+def cached_get_json(source: str, key: str, url: str):
+    """get_json(url), cached under (source, key).
+
+    Only successful responses are ever cached (get_json raises otherwise),
+    so a cache hit is always a previously valid body.
+    """
+    data = cache_read(source, key)
+    if data is None:
+        data = get_json(url)
+        cache_write(source, key, data)
     return data
