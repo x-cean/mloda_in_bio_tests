@@ -11,15 +11,15 @@ Pipeline shape (every arrow resolved by mloda, not wired here):
       +--> DomainTrackFeatureGroup .... domain_track          (track, row 0)
       +--> MolPhaseFeaturesFeatureGroup idr_profile (MobiDB consensus),
       |                                 idr_profile_iupred,   (row 1)
+      |                                 ncpr_profile,         (row 4)
+      |                                 fcr_profile,          (row 5)
       |                                 entropy_profile,      (row 7)
-      |                                 ncpr_profile,         (row 3)
-      |                                 fcr_profile,          (row 4)
       |                                 plddt_folded_regions, seg_regions,
       |                                 phase_separation_curated
       +--> PScoreFeatureGroup ......... pipi_profile, pipi_edge_mask,
-      |                                 pscore_whole           (row 5)
-      +--> PlaacFeatureGroup .......... pld_profile            (row 6)
-      +--> InteractionsFeatureGroup ... hydrophobicity_profile (row 2)
+      |                                 pscore_whole           (row 3)
+      +--> PlaacFeatureGroup .......... pld_profile            (row 2)
+      +--> InteractionsFeatureGroup ... hydrophobicity_profile (row 6)
       +--> ChargePatternFeatureGroup .. kappa_score, omega_score,
       |                                 fcr_score, phase_plot_region (header)
       v
@@ -42,20 +42,23 @@ from matplotlib.gridspec import GridSpec  # noqa: E402
 from .interactions import HYDRO_WINDOW  # noqa: E402
 from .molphase_features import ENTROPY_WINDOW, NCPR_WINDOW  # noqa: E402
 
-# Order: disorder sets the frame, then the two signed physicochemical
-# quantities (drawn as diverging bars, since the zero crossing is the point),
-# then the two published phase-separation predictors, then complexity.
+# Order: disorder sets the frame, then the two published phase-separation
+# predictors (the drivers), then the charge pair NCPR/FCR read together,
+# then hydropathy, then complexity.
 TRACE_ROWS = [
     ("idr_profile", "Disorder", "firebrick"),
-    ("hydrophobicity_profile",
-     f"Hydropathy\n(Kyte-Doolittle, w={HYDRO_WINDOW})", None),
+    ("pld_profile", "PLD\n(PLAAC)", "darkorange"),
+    ("pipi_profile", "Pi-Pi\n(PScore)", "cornflowerblue"),
     ("ncpr_profile", f"NCPR\n(w={NCPR_WINDOW})", None),
     ("fcr_profile", f"FCR\n(w={NCPR_WINDOW})", None),
-    ("pipi_profile", "Pi-Pi\n(PScore)", "cornflowerblue"),
-    ("pld_profile", "PLD\n(PLAAC)", "darkorange"),
+    ("hydrophobicity_profile",
+     f"Hydropathy\n(Kyte-Doolittle, w={HYDRO_WINDOW})", None),
     ("entropy_profile", f"Entropy\n(Shannon, w={ENTROPY_WINDOW})",
      "mediumseagreen"),
 ]
+
+# Row index of a profile on the figure (0 is the feature track).
+ROW_INDEX = {name: i + 1 for i, (name, _, _) in enumerate(TRACE_ROWS)}
 
 # Diverging bar palettes. Hydropathy deliberately does NOT reuse NCPR's
 # blue/red: same colors would imply the same meaning. Oil-vs-water instead.

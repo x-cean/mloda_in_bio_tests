@@ -89,18 +89,20 @@ truncate-at-termini window convention), `_alphabet.nonstandard_residues`,
 |---|---|---|---|
 | 0 | Domain / feature track | UniProt curated features; Pfam via MobiDB as a silent cross-check | Fetched from the authority |
 | 1 | Disorder overlay | MobiDB-lite consensus + IUPred3-long, divergence shaded | Fetched from the authorities |
-| 2 | Hydropathy | Kyte-Doolittle 1982, raw scale, window 21, **diverging bars** | Exact formula |
-| 3 | NCPR | `(R+K − D+E)/window`, **window 10** (Das-Pappu convention), His excluded, **diverging bars** | Exact formula |
-| 4 | FCR | `(R+K + D+E)/window`, window 10, single-color bars, Das-Pappu isolines at 0.25/0.35 | Exact formula |
-| 5 | Pi-Pi | **PScore** (Vernon et al. 2018), per-residue | Authors' own program, vendored |
-| 6 | PLD | **PLAAC** (Lancaster et al. 2014), Java subprocess | Authors' own program, vendored |
+| 2 | PLD | **PLAAC** (Lancaster et al. 2014), Java subprocess | Authors' own program, vendored |
+| 3 | Pi-Pi | **PScore** (Vernon et al. 2018), per-residue | Authors' own program, vendored |
+| 4 | NCPR | `(R+K − D+E)/window`, **window 10** (Das-Pappu convention), His excluded, **diverging bars** | Exact formula |
+| 5 | FCR | `(R+K + D+E)/window`, window 10, single-color bars, Das-Pappu isolines at 0.25/0.35 | Exact formula |
+| 6 | Hydropathy | Kyte-Doolittle 1982, raw scale, window 21, **diverging bars** | Exact formula |
 | 7 | Entropy | Shannon entropy curve + curated SEG regions as reference marks | Exact formula + curated marks |
 | — | Header | **localCIDER** kappa / Omega / FCR / phasePlotRegion, whole protein | Authors' own package |
 
-Panel order is deliberate: disorder sets the frame, then the charge/hydropathy block
-(hydropathy and NCPR as diverging bars because their zero crossing is the point, FCR
-beside NCPR), then the two published phase-separation predictors, then complexity.
-Every axes shares the residue x-axis — there is no whole-protein panel.
+Panel order is deliberate: disorder sets the frame, then the two published
+phase-separation predictors (the drivers), then the charge pair NCPR/FCR which are read
+against each other and must stay adjacent, then hydropathy, then complexity. Every axes
+shares the residue x-axis — there is no whole-protein panel. `visualize.ROW_INDEX` maps a
+profile name to its axes index; tests look panels up through it so a reorder cannot
+silently point an assertion at the wrong panel.
 
 **NCPR and FCR are the same two counts combined differently:** NCPR = (pos − neg)/w
 cancels, FCR = (pos + neg)/w does not. A stretch with NCPR ≈ 0 is uncharged only if FCR

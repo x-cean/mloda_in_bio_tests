@@ -4,7 +4,11 @@ that replace the old fabricated curve."""
 import matplotlib.pyplot as plt
 import pytest
 
-from bio_plugins.visualize import ProfileLengthError, build_figure
+from bio_plugins.visualize import (
+    ROW_INDEX,
+    ProfileLengthError,
+    build_figure,
+)
 
 N = 40
 SEQ = "MASNDYTQQATQSYGAYPTQPGQGYSQQSSQPYGQQSYSG"[:N]
@@ -46,6 +50,12 @@ def _row(**overrides):
 
 def _close(fig):
     plt.close(fig)
+
+
+def _panel(fig, profile_name):
+    """Axes for a profile, looked up by name so a reorder cannot silently
+    point a test at the wrong panel."""
+    return fig.axes[ROW_INDEX[profile_name]]
 
 
 def test_builds_track_and_seven_shared_x_rows():
@@ -140,18 +150,24 @@ def test_nonstandard_sequence_header_says_undefined():
     _close(fig)
 
 
-def test_panel_order_puts_the_two_signed_quantities_together():
+def test_panel_order():
+    """Disorder frames it, the two LLPS predictors follow, then the charge
+    pair read together, then hydropathy, then complexity."""
     from bio_plugins.visualize import TRACE_ROWS
     names = [n for n, _, _ in TRACE_ROWS]
     assert names == [
-        "idr_profile", "hydrophobicity_profile", "ncpr_profile",
-        "fcr_profile", "pipi_profile", "pld_profile", "entropy_profile",
+        "idr_profile", "pld_profile", "pipi_profile",
+        "ncpr_profile", "fcr_profile",
+        "hydrophobicity_profile", "entropy_profile",
     ]
+    # NCPR and FCR must stay adjacent: they are read against each other.
+    assert ROW_INDEX["fcr_profile"] == ROW_INDEX["ncpr_profile"] + 1
 
 
 def test_hydropathy_and_ncpr_render_as_bars_not_lines():
     fig = build_figure(_row())
-    hydro_ax, ncpr_ax = fig.axes[2], fig.axes[3]
+    hydro_ax = _panel(fig, "hydrophobicity_profile")
+    ncpr_ax = _panel(fig, "ncpr_profile")
     for ax in (hydro_ax, ncpr_ax):
         assert ax.containers, "expected a BarContainer"
         assert len(ax.containers[0]) == N
@@ -166,7 +182,7 @@ def test_signed_bars_are_colored_by_sign():
     import matplotlib.colors as mcolors
     profile = [-2.0] * (N // 2) + [1.5] * (N - N // 2)
     fig = build_figure(_row(hydrophobicity_profile=profile))
-    bars = fig.axes[2].containers[0]
+    bars = _panel(fig, "hydrophobicity_profile").containers[0]
     hydrophobic = mcolors.to_rgba(HYDRO_COLORS[0])
     hydrophilic = mcolors.to_rgba(HYDRO_COLORS[1])
     assert bars[0].get_facecolor() == hydrophilic   # negative -> water
@@ -176,7 +192,11 @@ def test_signed_bars_are_colored_by_sign():
 
 def test_bar_panels_carry_a_direction_key():
     fig = build_figure(_row())
-    texts = " ".join(t.get_text() for t in fig.axes[2].texts + fig.axes[3].texts)
+    texts = " ".join(
+        t.get_text()
+        for t in _panel(fig, "hydrophobicity_profile").texts
+        + _panel(fig, "ncpr_profile").texts
+    )
     for fragment in ["hydrophobic", "hydrophilic", "basic", "acidic"]:
         assert fragment in texts
     _close(fig)
@@ -188,7 +208,7 @@ def test_fcr_panel_is_single_color_bars_with_thresholds():
     import matplotlib.colors as mcolors
     from bio_plugins.visualize import FCR_COLOR, FCR_THRESHOLDS
     fig = build_figure(_row())
-    fcr_ax = fig.axes[4]
+    fcr_ax = _panel(fig, "fcr_profile")
     bars = fcr_ax.containers[0]
     assert len(bars) == N
     expected = mcolors.to_rgba(FCR_COLOR)
@@ -205,7 +225,7 @@ def test_fcr_exposes_charge_that_ncpr_cancels():
     balanced = [0.0] * N          # net zero everywhere
     mixed = [0.0] * 20 + [0.6] * 20   # first half uncharged, second half charged
     fig = build_figure(_row(ncpr_profile=balanced, fcr_profile=mixed))
-    fcr_bars = fig.axes[4].containers[0]
+    fcr_bars = _panel(fig, "fcr_profile").containers[0]
     assert fcr_bars[0].get_height() == 0.0
     assert fcr_bars[-1].get_height() == 0.6
     _close(fig)
