@@ -6,8 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A single-protein phase-separation viewer that runs as a DAG of
 [mloda](https://github.com/mloda-ai/mloda) plugins. Input is a gene symbol or UniProt
-accession; output is a PNG infographic: a curated UniProt feature track, six per-residue
-rows, and a Das-Pappu diagram of states.
+accession; output is a PNG infographic: a curated UniProt feature track and seven
+per-residue rows sharing one residue axis.
 
 Every panel is now backed by a published method or an exact formula (see "Panel sources"
 below). The heuristics and the hardcoded `0.35` are gone, as is the synthetic fallback
@@ -25,7 +25,7 @@ pure Python.
 .venv/bin/python cli.py             # interactive: gene symbol or UniProt accession
 .venv/bin/python cli.py --refresh   # ignore cached API responses
 .venv/bin/python main.py [GENE]     # non-interactive single run (default MORF8)
-.venv/bin/python -m pytest tests/   # 59 tests, ~7s
+.venv/bin/python -m pytest tests/   # 77 tests, ~17s
 ```
 
 Both entry points write `<gene_id>_molphase_profile.png` and `mloda_audit_trace.log` into
@@ -90,11 +90,11 @@ truncate-at-termini window convention), `_alphabet.nonstandard_residues`,
 | 0 | Domain / feature track | UniProt curated features; Pfam via MobiDB as a silent cross-check | Fetched from the authority |
 | 1 | Disorder overlay | MobiDB-lite consensus + IUPred3-long, divergence shaded | Fetched from the authorities |
 | 2 | PLD | **PLAAC** (Lancaster et al. 2014), Java subprocess | Authors' own program, vendored |
-| 3 | Pi-Pi | **PScore** (Vernon et al. 2018), per-residue | Authors' own program, vendored |
+| 3 | Pi-Pi | **PScore** (Vernon et al. 2018), per-residue, whole-protein score drawn as the panel's reference line | Authors' own program, vendored |
 | 4 | NCPR | `(R+K − D+E)/window`, **window 10** (Das-Pappu convention), His excluded, **diverging bars** | Exact formula |
 | 5 | FCR | `(R+K + D+E)/window`, window 10, single-color bars, Das-Pappu isolines at 0.25/0.35 | Exact formula |
 | 6 | Hydropathy | Kyte-Doolittle 1982, raw scale, window 21, **diverging bars** | Exact formula |
-| 7 | Entropy | Shannon entropy curve + curated SEG regions as reference marks | Exact formula + curated marks |
+| 7 | Entropy | Shannon entropy curve + curated SEG regions as a band on the axis floor | Exact formula + curated marks |
 | — | Header | **localCIDER** kappa / Omega / FCR / phasePlotRegion, whole protein | Authors' own package |
 
 Panel order is deliberate: disorder sets the frame, then the two published
@@ -112,6 +112,22 @@ than a diverging pair. Hydropathy uses an oil/water palette (`darkgoldenrod`/`da
 rather than reusing NCPR's blue/red, so the bar panels are not read as meaning the same
 thing.
 
+**Foreground hues are for data; background marks are neutral.** Folded domains are a
+`slategray` wash carried through every trace row; AlphaFold high-pLDDT is a `peru` rule
+along each panel's top edge, not a second wash. They were a blue wash and a gray wash
+before: the blue put NCPR's royalblue "basic" bars inside a blue field, and where the two
+overlapped (which is most of the time, since high-pLDDT largely restates the curated
+domains) they mixed into a third color matching neither key. Separating them by form
+rather than only by color is what makes overlap legible.
+
+**Every panel carries a reference line**, because a curve without one cannot be
+calibrated: disorder and PLD at 0.5, FCR at the two Das-Pappu isolines, NCPR and
+hydropathy at zero, Pi-Pi at the whole-protein PScore. Panels whose reference sits outside
+the data range pad their y-limits (`_pad_around_zero`, and the same logic in the Pi-Pi
+branch) so the line never becomes the panel ceiling — Kyte-Doolittle on a disordered
+protein is almost entirely negative, which used to pin zero to the top edge and leave the
+panel reading as one solid block.
+
 **The Das-Pappu diagram-of-states scatter was removed** (2026-08-26). Its region
 boundaries were FCR isolines, so those thresholds (0.25 / 0.35) are now drawn as
 horizontal reference lines on the FCR panel and the region classification is stated in
@@ -120,13 +136,23 @@ the header — position-resolved instead of one whole-protein dot. `fraction_pos
 them. Restoring the panel means re-adding those two features and a scatter axes.
 
 Header: accession, protein name, organism, review status, length, kappa, omega,
-whole-protein PScore, and MobiDB's curated phase-separation flag.
+whole-protein PScore, and MobiDB's curated phase-separation flag. The title uses the gene
+symbol, falling back to the protein name — never the `Protein_<accession>` gene_id that
+`main.py` synthesises to name the output file of a `--uniprot` run. Line 1 drops whichever
+name the title already carries rather than stuttering it.
 
 Residual caveats, all labelled on the figure: PScore's per-residue output is the authors'
-unvalidated extrapolation (they validated the whole-protein score) and carries constant
-filler at both ends (drawn faint); panel 6's curve is Shannon entropy as a proxy with SEG
-only as marks; the 21-residue window on panels 4/5/6 is our choice and is stated in the
+unvalidated extrapolation of the whole-protein score drawn beside it, and carries constant
+filler at both ends (hatched, with no curve — drawn faint, it read as "the data went flat"
+rather than "nothing was measured"); panel 7's curve is Shannon entropy as a proxy with SEG
+only as marks; the 21-residue window on panels 6/7 is our choice and is stated in the
 caption.
+
+**The figure has no interpretive verdict** and this is deliberate, not an oversight. It
+shows seven measurements and states them; it never says which combination means "this
+phase-separates". Adding that line would help a reader who is not a condensate biologist,
+but it would be the one number on the figure not traceable to a published method or an
+exact formula. If it is ever added it must be visibly separated from the measured panels.
 
 Deliberately out of scope: batch/screener mode, metapredict (uninstallable here — no
 wheel, needs a compiler and torch; MobiDB supplies the consensus it approximates),
@@ -144,7 +170,29 @@ pLDDT as a third curve on panel 1.
   both directions; wire new features into `InfographicFeatureGroup.input_features` or the
   group silently does nothing.
 - **`sharex` shares the tick formatter.** `set_xticklabels([])` on the feature track blanks
-  the residue axis on *every* row below it. Use `tick_params(labelbottom=False)`.
+  the residue axis on *every* row below it. Use `tick_params(labelbottom=False)`. That
+  hides the labels but leaves the tick stubs; the track also needs
+  `tick_params(axis="x", length=0)`.
+- **Never guess text width in data units.** The track label fitter used a hardcoded 1.8
+  residues per character. That is pure axes geometry, so a constant is only right at one
+  sequence length: measured, it is 0.83 at 200 aa, 2.19 at 526 and 7.78 at 1863, so FUS
+  overflowed by 1.2x (its C-terminal labels overprinted into a smear) and BRCA1 by 4.3x,
+  while short proteins were truncated to a fraction of what fit. It also ignored the
+  string — the axes hold ~240 characters of "Basic and acidic residues" but only ~150 of
+  "RRM", since uppercase glyphs are far wider. `_text_data_width` measures on the real
+  renderer and `_fit_label` binary-searches the longest prefix that fits. Tests assert the
+  invariant (a drawn label is never wider than its bar) at three lengths, not a character
+  count.
+- **Matplotlib puts lane index 0 at the bottom.** `LANES` reads Domain first, so the track
+  rendered upside down until `_draw_track` inverted the y-limits. Anything else indexed
+  into a lane list has the same trap.
+- **MobiDB's `-merge` and `-priority` suffixes are not sources.** They appear across most
+  namespaces (`curated-disorder-merge`, `homology-domain-merge`,
+  `prediction-disorder-priority`) as MobiDB's own aggregation of the underlying entries.
+  Counting them made the header advertise four curated phase-separation sources for P35637
+  where there are two (PhaSePDB, PhasePro). `_mobidb.AGGREGATE_SUFFIXES` filters them, as a
+  denylist so a genuinely new curation database still surfaces. Apply it to any other
+  `curated-*` or `derived-*` key set that gets read.
 - **PScore numbers from the second residue.** Output position `p` maps to sequence residue
   `p+1`; residues 1, n-1 and n get no score. The wrapper validates the mapping
   letter-by-letter and raises if it ever changes.
