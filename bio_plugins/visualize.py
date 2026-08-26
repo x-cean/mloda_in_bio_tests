@@ -42,19 +42,21 @@ from matplotlib.gridspec import GridSpec  # noqa: E402
 from .interactions import HYDRO_WINDOW  # noqa: E402
 from .molphase_features import ENTROPY_WINDOW, NCPR_WINDOW  # noqa: E402
 
+PIPI_COLOR = "cornflowerblue"
+SEG_COLOR = "seagreen"        # entropy curve and its SEG marks
+
 # Order: disorder sets the frame, then the two published phase-separation
 # predictors (the drivers), then the charge pair NCPR/FCR read together,
 # then hydropathy, then complexity.
 TRACE_ROWS = [
     ("idr_profile", "Disorder", "firebrick"),
     ("pld_profile", "PLD\n(PLAAC)", "darkorange"),
-    ("pipi_profile", "Pi-Pi\n(PScore)", "cornflowerblue"),
+    ("pipi_profile", "Pi-Pi\n(PScore)", PIPI_COLOR),
     ("ncpr_profile", f"NCPR\n(w={NCPR_WINDOW})", None),
     ("fcr_profile", f"FCR\n(w={NCPR_WINDOW})", None),
     ("hydrophobicity_profile",
      f"Hydropathy\n(Kyte-Doolittle, w={HYDRO_WINDOW})", None),
-    ("entropy_profile", f"Entropy\n(Shannon, w={ENTROPY_WINDOW})",
-     "mediumseagreen"),
+    ("entropy_profile", f"Entropy\n(Shannon, w={ENTROPY_WINDOW})", SEG_COLOR),
 ]
 
 # Row index of a profile on the figure (0 is the feature track).
@@ -84,7 +86,35 @@ LANES = [
 
 FOLDED_TYPES = ("Domain", "Zinc finger")
 
-TRACK_LABEL_SIZE = 6
+# Background washes carried through every trace row so peaks read as in or out
+# of a region. Both were competing with foreground data: the domain wash was
+# steelblue, so NCPR's royalblue "basic" bars sat inside a blue field, and the
+# two washes were separated only by lightness (steelblue vs gray). Now they
+# differ by temperature (cool gray vs warm tan) and neither is a hue any
+# profile uses.
+DOMAIN_SHADE = ("slategray", 0.10)
+# pLDDT is drawn as a rule along the top edge, not a second full-height wash.
+# High-pLDDT regions largely coincide with the curated domains, so two
+# overlapping washes mixed into a third color that matched neither key.
+PLDDT_COLOR = "peru"
+PLDDT_RULE_HEIGHT = 0.035   # fraction of the panel height
+
+# SEG regions are reference marks, not a background: as full-height green
+# spans under a green curve they read as a gradient and stole the curve's
+# contrast in exactly the stretches worth comparing. Drawn as a band on the
+# axis floor instead.
+SEG_BAND_HEIGHT = 0.06   # fraction of the panel height
+
+# Type scale. The floor used to be 6pt on an 11x14 canvas: legible in print at
+# full size, sub-pixel at the fit-to-window zoom the PNG is actually read at.
+TRACK_LABEL_SIZE = 7     # white-on-color inside bars, the hardest text here
+ANNOTATION_SIZE = 7      # inline sign keys, threshold notes, legend
+ABSENCE_SIZE = 9         # "PScore unavailable ..." must not be missable
+TICK_SIZE = 8
+AXIS_LABEL_SIZE = 9
+HEADER_SIZE = 10
+CAPTION_SIZE = 7
+
 # Below this many characters an abbreviation carries no information ("B…"),
 # so the bar is left unlabelled and its color/lane still identify it.
 MIN_TRACK_LABEL_CHARS = 3
@@ -125,6 +155,20 @@ def _validate_profiles(row, sequence):
             )
 
 
+def _display_name(row):
+    """What to call this protein in the title.
+
+    A --uniprot run has no gene symbol, so main.py synthesises the gene_id
+    "Protein_P35637" to name the output file. That is a filename, and putting
+    it in the headline both looked like a machine artifact and repeated the
+    accession already on the line below. Prefer the real protein name.
+    """
+    gene_id = str(row.get("gene_id") or "")
+    if gene_id and not gene_id.startswith("Protein_"):
+        return gene_id
+    return row.get("protein_name") or gene_id or "?"
+
+
 def _header_text(row):
     curated = row.get("phase_separation_curated")
 
@@ -132,11 +176,16 @@ def _header_text(row):
         return "undefined" if value is None else fmt.format(value)
 
     review = "reviewed (Swiss-Prot)" if row.get("reviewed") else "unreviewed (TrEMBL)"
-    line1 = (
-        f"{row.get('protein_name', '?')}  |  {row.get('uniprot_id', '?')}  |  "
-        f"{row.get('organism_name', '?')}  |  {review}  |  "
-        f"{len(row['protein_sequence'])} aa"
-    )
+    # The title already carries whichever of gene symbol / protein name we
+    # have; repeating it here cost a line and read as a stutter.
+    parts = [
+        row.get("uniprot_id", "?"), row.get("organism_name", "?"), review,
+        f"{len(row['protein_sequence'])} aa",
+    ]
+    name = row.get("protein_name")
+    if name and name != _display_name(row):
+        parts.insert(0, name)
+    line1 = "  |  ".join(parts)
 
     region = row.get("phase_plot_region")
     region_text = (
@@ -199,16 +248,23 @@ def _fit_label(ax, label, width, fontsize=None):
 
 def _draw_track(ax, track, n_residues):
     ax.set_xlim(1, n_residues)
-    ax.set_ylim(0, len(LANES))
+    # Inverted so LANES reads top-to-bottom as written. Matplotlib puts index
+    # 0 at the bottom, which buried Domain (the structural anchor a reader
+    # orients by) under three softer annotation lanes.
+    ax.set_ylim(len(LANES), 0)
     ax.set_yticks([i + 0.5 for i in range(len(LANES))])
-    ax.set_yticklabels([label for label, _ in LANES], fontsize=7)
+    ax.set_yticklabels([label for label, _ in LANES], fontsize=TICK_SIZE)
     ax.tick_params(axis="y", length=0)
+    # The residue labels belong to the trace rows below; leaving the ticks
+    # drew five orphan stubs under the track.
+    ax.tick_params(axis="x", length=0)
     for spine in ax.spines.values():
         spine.set_visible(False)
 
     if not track:
         ax.text(0.5, 0.5, "no curated UniProt features", ha="center",
-                va="center", transform=ax.transAxes, fontsize=7, color="gray")
+                va="center", transform=ax.transAxes, fontsize=ANNOTATION_SIZE,
+                color="gray")
         return
 
     lane_index = {label: i for i, (label, _) in enumerate(LANES)}
@@ -227,14 +283,43 @@ def _draw_track(ax, track, n_residues):
                     color="white", clip_on=True)
 
 
+def _mask_spans(mask):
+    """Contiguous [start, end] residue runs where `mask` is true (1-based)."""
+    spans, start = [], None
+    for i, flagged in enumerate(mask, start=1):
+        if flagged and start is None:
+            start = i
+        elif not flagged and start is not None:
+            spans.append((start, i - 1))
+            start = None
+    if start is not None:
+        spans.append((start, len(mask)))
+    return spans
+
+
 def _shade_folded(ax, track, plddt_regions):
     """Shade folded domains through a trace row, so peaks read as in/out."""
+    domain_color, domain_alpha = DOMAIN_SHADE
     for span in track or []:
         if span["type"] in FOLDED_TYPES:
-            ax.axvspan(span["start"], span["end"], color="steelblue", alpha=0.12,
-                       linewidth=0)
+            ax.axvspan(span["start"], span["end"], color=domain_color,
+                       alpha=domain_alpha, linewidth=0)
+
+
+def _rule_plddt(ax, plddt_regions):
+    """Mark high-pLDDT regions as a rule along the panel's top edge.
+
+    Called after the panel sets its y-limits, because the rule is positioned
+    as a fraction of the final height.
+    """
+    low, high = ax.get_ylim()
+    span = high - low
     for start, end in plddt_regions or []:
-        ax.axvspan(start, end, color="gray", alpha=0.06, linewidth=0)
+        ax.broken_barh(
+            [(start, end - start + 1)],
+            (high - span * PLDDT_RULE_HEIGHT, span * PLDDT_RULE_HEIGHT),
+            facecolors=PLDDT_COLOR, alpha=0.6, linewidth=0,
+        )
 
 
 def _signed_bars(ax, x, profile, positive_color, negative_color):
@@ -251,9 +336,23 @@ def _signed_bars(ax, x, profile, positive_color, negative_color):
 def _sign_key(ax, positive_label, negative_label, positive_color, negative_color):
     """Tiny inline key so each bar panel says what its two directions mean."""
     ax.text(0.005, 0.94, f"▲ {positive_label}", transform=ax.transAxes,
-            fontsize=6, color=positive_color, va="top", ha="left")
+            fontsize=ANNOTATION_SIZE, color=positive_color, va="top", ha="left")
     ax.text(0.005, 0.06, f"▼ {negative_label}", transform=ax.transAxes,
-            fontsize=6, color=negative_color, va="bottom", ha="left")
+            fontsize=ANNOTATION_SIZE, color=negative_color, va="bottom",
+            ha="left")
+
+
+def _pad_around_zero(ax, profile):
+    """Y-limits that always leave the zero line visible with room either side.
+
+    Kyte-Doolittle on a disordered protein is almost entirely negative, so the
+    data range alone pinned zero to the very top of the panel: the reference
+    line the diverging bars are read against became the ceiling, and the panel
+    read as one solid block rather than as deviation from a baseline.
+    """
+    low, high = min(min(profile), 0.0), max(max(profile), 0.0)
+    pad = (high - low) * 0.12 or 1.0
+    ax.set_ylim(low - pad, high + pad)
 
 
 def build_figure(row):
@@ -269,18 +368,22 @@ def build_figure(row):
     # One track plus N shared-x trace rows. Everything on the figure now
     # shares the residue axis; the whole-protein scatter panel was replaced
     # by the per-residue FCR row.
-    fig = plt.figure(figsize=(11, 14))
+    # 12.5 rather than 14 inches: the type scale went up and the canvas came
+    # in, so the smallest text is a larger fraction of the figure and survives
+    # the fit-to-window zoom a 2200px-wide PNG is actually read at.
+    fig = plt.figure(figsize=(11, 12.5))
     grid = GridSpec(
         1 + len(TRACE_ROWS), 1, figure=fig,
         height_ratios=[0.9] + [1.0] * len(TRACE_ROWS),
-        hspace=0.35, left=0.11, right=0.97, top=0.90, bottom=0.06,
+        # bottom leaves room for the four caption lines below the x-axis label.
+        hspace=0.35, left=0.12, right=0.96, top=0.895, bottom=0.125,
     )
 
     line1, line2, line3 = _header_text(row)
     fig.suptitle(
-        f"Phase-separation profile: {row.get('gene_id', '?')}\n"
+        f"Phase-separation profile: {_display_name(row)}\n"
         f"{line1}\n{line2}\n{line3}",
-        fontsize=10, y=0.982,
+        fontsize=HEADER_SIZE, y=0.985,
     )
 
     track_ax = fig.add_subplot(grid[0])
@@ -296,8 +399,8 @@ def build_figure(row):
         axes.append(ax)
         profile = row.get(name)
         _shade_folded(ax, track, plddt)
-        ax.set_ylabel(label, fontsize=8)
-        ax.tick_params(labelsize=7)
+        ax.set_ylabel(label, fontsize=AXIS_LABEL_SIZE)
+        ax.tick_params(labelsize=TICK_SIZE)
         if i < len(TRACE_ROWS) - 1:
             ax.tick_params(labelbottom=False)
         for side in ("top", "right"):
@@ -305,7 +408,7 @@ def build_figure(row):
 
         if profile is None:
             ax.text(0.5, 0.5, _absence_reason(name, row), ha="center",
-                    va="center", transform=ax.transAxes, fontsize=8,
+                    va="center", transform=ax.transAxes, fontsize=ABSENCE_SIZE,
                     color="firebrick")
             continue
 
@@ -320,22 +423,53 @@ def build_figure(row):
                                 alpha=0.15, linewidth=0)
             else:
                 ax.text(0.99, 0.05, "IUPred3 unavailable", ha="right",
-                        va="bottom", transform=ax.transAxes, fontsize=7,
+                        va="bottom", transform=ax.transAxes, fontsize=ANNOTATION_SIZE,
                         color="firebrick")
             ax.axhline(0.5, color="gray", linestyle="--", linewidth=0.5)
             ax.set_ylim(-0.05, 1.05)
             # Above the axes: the curves themselves live in the top-right
             # corner for disordered proteins, which is most of them here.
-            ax.legend(fontsize=6, ncol=2, frameon=False,
+            ax.legend(fontsize=ANNOTATION_SIZE, ncol=2, frameon=False,
                       loc="lower right", bbox_to_anchor=(1.0, 1.0))
 
         elif name == "pipi_profile":
             mask = row.get("pipi_edge_mask") or [False] * n
-            # Edge residues carry the program's constant filler; draw faint.
+            # The edges carry PScore's constant filler, not a measurement. A
+            # faint line still read as "the curve went flat"; a hatched span
+            # with no curve reads as "nothing was measured here", which is
+            # what is true.
             interior = [v if not m else None for v, m in zip(profile, mask)]
-            edge = [v if m else None for v, m in zip(profile, mask)]
-            ax.plot(x, edge, color="cornflowerblue", alpha=0.3, linewidth=0.9)
-            ax.plot(x, interior, color="cornflowerblue", linewidth=1.2)
+            ax.plot(x, interior, color=PIPI_COLOR, linewidth=1.2)
+            for start, end in _mask_spans(mask):
+                ax.axvspan(start, end, facecolor="none", edgecolor="lightgray",
+                           hatch="///", linewidth=0, zorder=0)
+            # The per-residue curve is the authors' unvalidated extrapolation;
+            # the whole-protein score is what they did validate. Drawing it
+            # here gives the panel the reference line every other row has, and
+            # anchors the untrusted curve to the trusted number.
+            whole = row.get("pscore_whole")
+            measured = [v for v in interior if v is not None]
+            if whole is not None and measured:
+                # Headroom so the reference line sits inside the panel rather
+                # than becoming its ceiling, the same failure _pad_around_zero
+                # fixes for the signed panels.
+                low = min(min(measured), whole)
+                high = max(max(measured), whole)
+                pad = (high - low) * 0.12 or 1.0
+                ax.set_ylim(low - pad, high + pad)
+            if whole is not None:
+                ax.axhline(whole, color="dimgray", linestyle="--", linewidth=0.8)
+                # Below the line, not on it: at 0.94 the text sat exactly under
+                # the reference line and was struck through by it. Inside the
+                # axes, not off the right edge, where it was clipped away.
+                ax.annotate(
+                    f"whole-protein PScore {whole:.2f} — validated; "
+                    f"the curve is the authors' per-residue extrapolation",
+                    xy=(0.005, whole), xycoords=("axes fraction", "data"),
+                    xytext=(0, -4), textcoords="offset points",
+                    fontsize=ANNOTATION_SIZE, color="dimgray",
+                    va="top", ha="left",
+                )
 
         elif name == "pld_profile":
             ax.plot(x, profile, color="darkorange", linewidth=1.2)
@@ -344,50 +478,79 @@ def build_figure(row):
 
         elif name == "hydrophobicity_profile":
             _signed_bars(ax, x, profile, *HYDRO_COLORS)
+            _pad_around_zero(ax, profile)
             _sign_key(ax, "hydrophobic", "hydrophilic", *HYDRO_COLORS)
 
         elif name == "ncpr_profile":
             _signed_bars(ax, x, profile, *NCPR_COLORS)
+            _pad_around_zero(ax, profile)
             _sign_key(ax, "basic (+)", "acidic (−)", *NCPR_COLORS)
 
         elif name == "fcr_profile":
             # Always >= 0, so a single color rather than a diverging pair.
             ax.bar(x, profile, width=1.0, color=FCR_COLOR)
             ax.set_ylim(0, max(max(profile), FCR_THRESHOLDS[-1]) * 1.1)
+            # These two carry the region classification the removed scatter
+            # used to show, so they have to survive a glance: dashed and
+            # darker, not the faint dotted lines they were.
             for threshold in FCR_THRESHOLDS:
-                ax.axhline(threshold, color="gray", linestyle=":", linewidth=0.7)
-            ax.text(0.005, 0.94,
-                    f"Das-Pappu thresholds {FCR_THRESHOLDS[0]} / "
-                    f"{FCR_THRESHOLDS[1]}",
-                    transform=ax.transAxes, fontsize=6, color="gray",
-                    va="top", ha="left")
+                ax.axhline(threshold, color="dimgray", linestyle="--",
+                           linewidth=0.8)
+                ax.annotate(f"{threshold}", xy=(1.0, threshold),
+                            xycoords=("axes fraction", "data"),
+                            xytext=(3, 0), textcoords="offset points",
+                            fontsize=ANNOTATION_SIZE, color="dimgray",
+                            va="center", ha="left")
+            ax.text(0.005, 0.94, "Das-Pappu thresholds",
+                    transform=ax.transAxes, fontsize=ANNOTATION_SIZE,
+                    color="dimgray", va="top", ha="left")
 
         elif name == "entropy_profile":
-            ax.plot(x, profile, color="mediumseagreen", linewidth=1.2)
-            for start, end in row.get("seg_regions") or []:
-                ax.axvspan(start, end, color="mediumseagreen", alpha=0.15,
-                           linewidth=0)
+            ax.plot(x, profile, color=SEG_COLOR, linewidth=1.2)
+            # Marks on the axis floor, not full-height spans: green-on-green
+            # washes cost the curve its contrast exactly where SEG says to
+            # look. Nothing is drawn if MobiDB curated no SEG regions.
+            seg = row.get("seg_regions") or []
+            if seg:
+                low, high = min(profile), max(profile)
+                pad = (high - low) * 0.12 or 0.1
+                ax.set_ylim(low - pad, high + pad)
+                floor = low - pad
+                height = (high + pad - floor) * SEG_BAND_HEIGHT
+                for start, end in seg:
+                    ax.broken_barh([(start, end - start + 1)], (floor, height),
+                                   facecolors=SEG_COLOR, alpha=0.55,
+                                   linewidth=0)
+                ax.text(0.005, 0.94, "▄ curated SEG low-complexity",
+                        transform=ax.transAxes, fontsize=ANNOTATION_SIZE,
+                        color=SEG_COLOR, va="top", ha="left")
 
         else:
             ax.plot(x, profile, color=color, linewidth=1.2)
 
-    axes[-1].set_xlabel("Residue position", fontsize=9)
+        # After the panel has settled its y-limits: the rule hangs off the top.
+        _rule_plddt(ax, plddt)
 
-    caption = (
-        f"Windowed profiles are truncated at the termini, never zero-padded: "
-        f"NCPR w={NCPR_WINDOW} (Das-Pappu convention; even, so 4 before / 5 "
-        f"after), hydropathy w={HYDRO_WINDOW}, entropy w={ENTROPY_WINDOW}. "
-        "NCPR is net charge (cancels out); FCR is total charge (never "
-        "cancels), so a stretch with NCPR near zero is uncharged only if FCR "
-        "is also low. Entropy is Shannon entropy as an "
-        "LCR proxy; green bands are curated SEG low-complexity regions. PScore's "
-        "per-residue curve is the authors' unvalidated extrapolation of a "
-        "whole-protein score; faint segments are its constant-filler edges. "
-        "Blue shading marks UniProt folded domains, gray marks AlphaFold "
-        "high-pLDDT regions."
-    )
-    fig.text(0.5, 0.012, caption, ha="center", va="bottom", fontsize=6,
-             color="dimgray", wrap=True)
+    axes[-1].set_xlabel("Residue position", fontsize=AXIS_LABEL_SIZE)
+
+    # Four short lines, each set well inside the plot width. The predecessor
+    # ran one paragraph edge to edge at 6pt, a measure nobody reads.
+    caption = "\n".join((
+        "NCPR is net charge (cancels); FCR is total charge (never cancels), so "
+        "a stretch with NCPR near zero is uncharged only if FCR is low too.",
+
+        "Gray shading marks UniProt folded domains; the rule along each panel's "
+        "top edge marks AlphaFold high-pLDDT; the band on the entropy floor is curated SEG.",
+
+        f"Windows truncate at the termini, never zero-pad: NCPR w={NCPR_WINDOW} "
+        f"(Das-Pappu convention; even, so 4 before / 5 after), hydropathy "
+        f"w={HYDRO_WINDOW}, entropy w={ENTROPY_WINDOW}.",
+
+        "Hatched ends of the Pi-Pi panel are where PScore emits constant filler "
+        "rather than a measurement.",
+    ))
+    fig.text(0.5, 0.012, caption, ha="center", va="bottom",
+             fontsize=CAPTION_SIZE, color="dimgray", linespacing=1.6)
 
     return fig
 
