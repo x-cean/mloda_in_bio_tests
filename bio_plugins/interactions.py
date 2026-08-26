@@ -6,6 +6,8 @@ from ._windows import sliding_windows
 
 from ._alphabet import nonstandard_residues
 
+HYDRO_WINDOW = 21  # Kyte-Doolittle's own paper uses 7-21; 21 for structure
+
 
 class ChargePatternFeatureGroup(FeatureGroup):
     """
@@ -100,7 +102,7 @@ class InteractionsFeatureGroup(FeatureGroup):
 
     @classmethod
     def calculate_feature(cls, data: pd.DataFrame, features: list) -> pd.DataFrame:
-        window_size = 21
+        window_size = HYDRO_WINDOW
 
         # Kyte-Doolittle scale
         kd_scale = {

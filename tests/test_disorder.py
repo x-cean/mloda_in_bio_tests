@@ -95,10 +95,10 @@ def test_window_profiles_still_length_of_sequence():
     row = MolPhaseFeaturesFeatureGroup.calculate_feature(_frame(), []).iloc[0]
     for name in ("entropy_profile", "ncpr_profile"):
         assert len(row[name]) == len(SEQ)
-    # R4 flavor: NCPR at the N-terminus is computed over a truncated window,
-    # not zeroed. SEQ starts with M K Q R D... -> window MKQRDSGY (whole seq),
-    # charges: K,R positive, D negative -> (2-1)/8.
-    assert row["ncpr_profile"][0] == pytest.approx((2 - 1) / 8)
+    # R4: NCPR at the N-terminus is computed over a truncated window, not
+    # zeroed. With window 10 (4 before / 5 after) residue 1's window is
+    # SEQ[0:6] = "MKQRDS": K,R positive, D negative -> (2-1)/6.
+    assert row["ncpr_profile"][0] == pytest.approx((2 - 1) / 6)
 
 
 @responses.activate

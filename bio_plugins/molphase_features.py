@@ -11,6 +11,10 @@ from ._windows import sliding_windows
 
 IUPRED_URL = "https://iupred3.elte.hu/iupred3/long/{accession}.json"
 
+# Window sizes are a choice, so they live here and are printed on the figure.
+NCPR_WINDOW = 10      # Das-Pappu convention (even: 4 before, 5 after)
+ENTROPY_WINDOW = 21   # complexity is normally read at this width
+
 
 class MolPhaseFeaturesFeatureGroup(FeatureGroup):
     """
@@ -23,9 +27,10 @@ class MolPhaseFeaturesFeatureGroup(FeatureGroup):
     - plddt_folded_regions / seg_regions / phase_separation_curated: carried
       from the same MobiDB record for folded-region shading, panel-6
       reference marks, and the header curation flag
-    - entropy_profile: Shannon entropy / log2(20) (SEG's K2 quantity)
-    - ncpr_profile: (R+K - D+E)/window over truncated windows (Das-Pappu
-      convention; see _windows for why this stays hand-rolled)
+    - entropy_profile: Shannon entropy / log2(20) (SEG's K2 quantity),
+      window 21
+    - ncpr_profile: (R+K - D+E)/window, window 10 (Das-Pappu convention;
+      see _windows for why this stays hand-rolled)
 
     pld_profile moved to PlaacFeatureGroup (the real HMM).
 
@@ -56,7 +61,11 @@ class MolPhaseFeaturesFeatureGroup(FeatureGroup):
     def calculate_feature(cls, data: pd.DataFrame, features: list) -> pd.DataFrame:
         results = {name: [] for name in cls.PROVIDES}
 
-        window_size = 21  # our choice for entropy/NCPR; stated in the caption
+        # Per-profile window sizes, stated on the figure. NCPR follows the
+        # Das-Pappu literature convention of 10; entropy keeps 21, the
+        # width SEG-style complexity is normally read at.
+        entropy_window = ENTROPY_WINDOW
+        ncpr_window = NCPR_WINDOW
 
         for seq, uid in zip(data["protein_sequence"], data["uniprot_id"]):
             if not isinstance(seq, str) or len(seq) == 0:
@@ -77,24 +86,22 @@ class MolPhaseFeaturesFeatureGroup(FeatureGroup):
                     "nothing; rerun when at least one is reachable."
                 )
 
+            # Separate passes: the two profiles no longer share a window.
             entropy_arr = []
-            ncpr_arr = []
-
-            for window in sliding_windows(seq, window_size):
-                window_len = len(window)
+            for window in sliding_windows(seq, entropy_window):
                 counts = Counter(window)
-
-                # Entropy (Complexity)
                 entropy = 0.0
                 for count in counts.values():
-                    p = count / window_len
+                    p = count / len(window)
                     entropy -= p * math.log2(p)
-                entropy_arr.append(entropy / math.log2(20))  # Normalize based on 20 AAs
+                entropy_arr.append(entropy / math.log2(20))  # Normalize over 20 AAs
 
-                # NCPR (Net Charge)
+            ncpr_arr = []
+            for window in sliding_windows(seq, ncpr_window):
+                counts = Counter(window)
                 pos = counts['R'] + counts['K']  # His excluded (Das-Pappu convention)
                 neg = counts['D'] + counts['E']
-                ncpr_arr.append((pos - neg) / window_len)
+                ncpr_arr.append((pos - neg) / len(window))
 
             results["idr_profile"].append(consensus)
             results["idr_profile_iupred"].append(iupred)

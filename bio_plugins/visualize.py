@@ -39,16 +39,21 @@ matplotlib.use("Agg")  # headless: no display on this machine
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.gridspec import GridSpec  # noqa: E402
 
+from .interactions import HYDRO_WINDOW  # noqa: E402
+from .molphase_features import ENTROPY_WINDOW, NCPR_WINDOW  # noqa: E402
+
 # Order: disorder sets the frame, then the two signed physicochemical
 # quantities (drawn as diverging bars, since the zero crossing is the point),
 # then the two published phase-separation predictors, then complexity.
 TRACE_ROWS = [
     ("idr_profile", "Disorder", "firebrick"),
-    ("hydrophobicity_profile", "Hydropathy\n(Kyte-Doolittle)", None),
-    ("ncpr_profile", "NCPR", None),
+    ("hydrophobicity_profile",
+     f"Hydropathy\n(Kyte-Doolittle, w={HYDRO_WINDOW})", None),
+    ("ncpr_profile", f"NCPR\n(w={NCPR_WINDOW})", None),
     ("pipi_profile", "Pi-Pi\n(PScore)", "cornflowerblue"),
     ("pld_profile", "PLD\n(PLAAC)", "darkorange"),
-    ("entropy_profile", "Entropy\n(Shannon)", "mediumseagreen"),
+    ("entropy_profile", f"Entropy\n(Shannon, w={ENTROPY_WINDOW})",
+     "mediumseagreen"),
 ]
 
 # Diverging bar palettes. Hydropathy deliberately does NOT reuse NCPR's
@@ -323,8 +328,10 @@ def build_figure(row):
     _draw_diagram_of_states(scatter_ax, row)
 
     caption = (
-        "Windowed profiles (NCPR, hydropathy, entropy) use a 21-residue window "
-        "truncated at the termini (our choice). Entropy is Shannon entropy as an "
+        f"Windowed profiles are truncated at the termini, never zero-padded: "
+        f"NCPR w={NCPR_WINDOW} (Das-Pappu convention; even, so 4 before / 5 "
+        f"after), hydropathy w={HYDRO_WINDOW}, entropy w={ENTROPY_WINDOW}. "
+        "Entropy is Shannon entropy as an "
         "LCR proxy; green bands are curated SEG low-complexity regions. PScore's "
         "per-residue curve is the authors' unvalidated extrapolation of a "
         "whole-protein score; faint segments are its constant-filler edges. "

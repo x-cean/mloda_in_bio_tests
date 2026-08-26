@@ -89,8 +89,8 @@ truncate-at-termini window convention), `_alphabet.nonstandard_residues`,
 |---|---|---|---|
 | 0 | Domain / feature track | UniProt curated features; Pfam via MobiDB as a silent cross-check | Fetched from the authority |
 | 1 | Disorder overlay | MobiDB-lite consensus + IUPred3-long, divergence shaded | Fetched from the authorities |
-| 2 | Hydropathy | Kyte-Doolittle 1982, raw scale, **diverging bars** | Exact formula |
-| 3 | NCPR | `(R+K − D+E)/window`, His excluded, Das-Pappu convention, **diverging bars** | Exact formula |
+| 2 | Hydropathy | Kyte-Doolittle 1982, raw scale, window 21, **diverging bars** | Exact formula |
+| 3 | NCPR | `(R+K − D+E)/window`, **window 10** (Das-Pappu convention), His excluded, **diverging bars** | Exact formula |
 | 4 | Pi-Pi | **PScore** (Vernon et al. 2018), per-residue | Authors' own program, vendored |
 | 5 | PLD | **PLAAC** (Lancaster et al. 2014), Java subprocess | Authors' own program, vendored |
 | 6 | Entropy | Shannon entropy curve + curated SEG regions as reference marks | Exact formula + curated marks |
@@ -137,6 +137,11 @@ pLDDT as a third curve on panel 1.
   with a stated reason.
 - **localCIDER returns `-1` as a sentinel**, not a value, when kappa/omega are undefined.
   It is stored as `None` and rendered "undefined".
+- **Window sizes are per-profile and even sizes are not centered.** NCPR uses 10 (the
+  Das-Pappu literature convention), hydropathy and entropy use 21. `sliding_windows`
+  splits an even window `(size-1)//2` before and `size//2` after, so 10 means 4/5 and
+  carries a half-residue phase shift; it previously returned `size+1` residues for even
+  sizes. Every window size is printed on the figure (axis labels and caption).
 - **UniProt symbol search needs filtering.** `gene:FUS` alone returns entries across many
   species and review states. The query always includes `reviewed:true`; organism is
   optional and ambiguity is resolved interactively in `cli.py`.
