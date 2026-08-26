@@ -39,14 +39,22 @@ matplotlib.use("Agg")  # headless: no display on this machine
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.gridspec import GridSpec  # noqa: E402
 
+# Order: disorder sets the frame, then the two signed physicochemical
+# quantities (drawn as diverging bars, since the zero crossing is the point),
+# then the two published phase-separation predictors, then complexity.
 TRACE_ROWS = [
     ("idr_profile", "Disorder", "firebrick"),
+    ("hydrophobicity_profile", "Hydropathy\n(Kyte-Doolittle)", None),
+    ("ncpr_profile", "NCPR", None),
     ("pipi_profile", "Pi-Pi\n(PScore)", "cornflowerblue"),
     ("pld_profile", "PLD\n(PLAAC)", "darkorange"),
-    ("ncpr_profile", "NCPR", None),  # bar, colored by sign
-    ("hydrophobicity_profile", "Hydropathy\n(Kyte-Doolittle)", "purple"),
     ("entropy_profile", "Entropy\n(Shannon)", "mediumseagreen"),
 ]
+
+# Diverging bar palettes. Hydropathy deliberately does NOT reuse NCPR's
+# blue/red: same colors would imply the same meaning. Oil-vs-water instead.
+HYDRO_COLORS = ("darkgoldenrod", "darkcyan")   # hydrophobic, hydrophilic
+NCPR_COLORS = ("royalblue", "indianred")       # basic (+), acidic (-)
 
 # Feature-track lanes: (UniProt feature type, color, y-offset)
 LANES = [
@@ -161,6 +169,25 @@ def _shade_folded(ax, track, plddt_regions):
         ax.axvspan(start, end, color="gray", alpha=0.06, linewidth=0)
 
 
+def _signed_bars(ax, x, profile, positive_color, negative_color):
+    """Diverging bars for a signed quantity, colored by sign.
+
+    A line would hide the zero crossing, which is the whole point for both
+    hydropathy and net charge: which stretches are above it and which below.
+    """
+    ax.bar(x, profile, width=1.0,
+           color=[positive_color if v > 0 else negative_color for v in profile])
+    ax.axhline(0, color="gray", linewidth=0.5)
+
+
+def _sign_key(ax, positive_label, negative_label, positive_color, negative_color):
+    """Tiny inline key so each bar panel says what its two directions mean."""
+    ax.text(0.005, 0.94, f"▲ {positive_label}", transform=ax.transAxes,
+            fontsize=6, color=positive_color, va="top", ha="left")
+    ax.text(0.005, 0.06, f"▼ {negative_label}", transform=ax.transAxes,
+            fontsize=6, color=negative_color, va="bottom", ha="left")
+
+
 def _draw_diagram_of_states(ax, row):
     fpos = row.get("fraction_positive")
     fneg = row.get("fraction_negative")
@@ -273,10 +300,13 @@ def build_figure(row):
             ax.axhline(0.5, color="gray", linestyle="--", linewidth=0.5)
             ax.set_ylim(-0.05, 1.05)
 
+        elif name == "hydrophobicity_profile":
+            _signed_bars(ax, x, profile, *HYDRO_COLORS)
+            _sign_key(ax, "hydrophobic", "hydrophilic", *HYDRO_COLORS)
+
         elif name == "ncpr_profile":
-            ax.bar(x, profile, width=1.0,
-                   color=["royalblue" if v > 0 else "indianred" for v in profile])
-            ax.axhline(0, color="gray", linewidth=0.5)
+            _signed_bars(ax, x, profile, *NCPR_COLORS)
+            _sign_key(ax, "basic (+)", "acidic (−)", *NCPR_COLORS)
 
         elif name == "entropy_profile":
             ax.plot(x, profile, color="mediumseagreen", linewidth=1.2)
@@ -286,8 +316,6 @@ def build_figure(row):
 
         else:
             ax.plot(x, profile, color=color, linewidth=1.2)
-            if name == "hydrophobicity_profile":
-                ax.axhline(0, color="gray", linewidth=0.5)
 
     axes[-1].set_xlabel("Residue position", fontsize=9)
 

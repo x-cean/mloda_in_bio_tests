@@ -89,12 +89,18 @@ truncate-at-termini window convention), `_alphabet.nonstandard_residues`,
 |---|---|---|---|
 | 0 | Domain / feature track | UniProt curated features; Pfam via MobiDB as a silent cross-check | Fetched from the authority |
 | 1 | Disorder overlay | MobiDB-lite consensus + IUPred3-long, divergence shaded | Fetched from the authorities |
-| 2 | Pi-Pi | **PScore** (Vernon et al. 2018), per-residue | Authors' own program, vendored |
-| 3 | PLD | **PLAAC** (Lancaster et al. 2014), Java subprocess | Authors' own program, vendored |
-| 4 | NCPR | `(R+K − D+E)/window`, His excluded, Das-Pappu convention | Exact formula |
-| 5 | Hydrophobicity | Kyte-Doolittle 1982, raw scale | Exact formula |
+| 2 | Hydropathy | Kyte-Doolittle 1982, raw scale, **diverging bars** | Exact formula |
+| 3 | NCPR | `(R+K − D+E)/window`, His excluded, Das-Pappu convention, **diverging bars** | Exact formula |
+| 4 | Pi-Pi | **PScore** (Vernon et al. 2018), per-residue | Authors' own program, vendored |
+| 5 | PLD | **PLAAC** (Lancaster et al. 2014), Java subprocess | Authors' own program, vendored |
 | 6 | Entropy | Shannon entropy curve + curated SEG regions as reference marks | Exact formula + curated marks |
 | 7 | Diagram of states | **localCIDER** kappa / Omega / phasePlotRegion | Authors' own package |
+
+Panel order is deliberate: disorder sets the frame, the two **signed** quantities
+(hydropathy, NCPR) follow as diverging bars because their zero crossing is the point,
+then the two published phase-separation predictors, then complexity. Hydropathy uses an
+oil/water palette (`darkgoldenrod`/`darkcyan`) rather than reusing NCPR's blue/red, so the
+two bar panels are not read as meaning the same thing.
 
 Header: accession, protein name, organism, review status, length, kappa, omega,
 whole-protein PScore, and MobiDB's curated phase-separation flag.

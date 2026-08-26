@@ -130,3 +130,45 @@ def test_nonstandard_sequence_diagram_says_undefined():
     texts = " ".join(t.get_text() for ax in fig.axes for t in ax.texts)
     assert "undefined" in texts
     _close(fig)
+
+
+def test_panel_order_puts_the_two_signed_quantities_together():
+    from bio_plugins.visualize import TRACE_ROWS
+    names = [n for n, _, _ in TRACE_ROWS]
+    assert names == [
+        "idr_profile", "hydrophobicity_profile", "ncpr_profile",
+        "pipi_profile", "pld_profile", "entropy_profile",
+    ]
+
+
+def test_hydropathy_and_ncpr_render_as_bars_not_lines():
+    fig = build_figure(_row())
+    hydro_ax, ncpr_ax = fig.axes[2], fig.axes[3]
+    for ax in (hydro_ax, ncpr_ax):
+        assert ax.containers, "expected a BarContainer"
+        assert len(ax.containers[0]) == N
+        assert not ax.lines or all(
+            len(ln.get_xdata()) == 2 for ln in ax.lines
+        ), "only the zero baseline may be a line"
+    _close(fig)
+
+
+def test_signed_bars_are_colored_by_sign():
+    from bio_plugins.visualize import HYDRO_COLORS
+    import matplotlib.colors as mcolors
+    profile = [-2.0] * (N // 2) + [1.5] * (N - N // 2)
+    fig = build_figure(_row(hydrophobicity_profile=profile))
+    bars = fig.axes[2].containers[0]
+    hydrophobic = mcolors.to_rgba(HYDRO_COLORS[0])
+    hydrophilic = mcolors.to_rgba(HYDRO_COLORS[1])
+    assert bars[0].get_facecolor() == hydrophilic   # negative -> water
+    assert bars[-1].get_facecolor() == hydrophobic  # positive -> oil
+    _close(fig)
+
+
+def test_bar_panels_carry_a_direction_key():
+    fig = build_figure(_row())
+    texts = " ".join(t.get_text() for t in fig.axes[2].texts + fig.axes[3].texts)
+    for fragment in ["hydrophobic", "hydrophilic", "basic", "acidic"]:
+        assert fragment in texts
+    _close(fig)
