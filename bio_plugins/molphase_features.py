@@ -6,7 +6,7 @@ from mloda.provider import FeatureGroup
 
 from ._cache import cached_get_json
 from ._http import FetchError
-from ._mobidb import fetch_mobidb
+from ._mobidb import AGGREGATE_SUFFIXES, fetch_mobidb
 from ._windows import sliding_windows
 
 IUPRED_URL = "https://iupred3.elte.hu/iupred3/long/{accession}.json"
@@ -153,6 +153,7 @@ class MolPhaseFeaturesFeatureGroup(FeatureGroup):
             key.rsplit("-", 1)[-1]
             for key in mobidb
             if key.startswith("curated-phase_separation")
+            and key.rsplit("-", 1)[-1] not in AGGREGATE_SUFFIXES
         ) or None
 
         return consensus, plddt_regions, seg_regions, curated

@@ -86,13 +86,76 @@ def test_residue_axis_keeps_its_tick_labels():
     _close(fig)
 
 
-def test_long_track_labels_are_truncated_to_their_bar():
+def _row_n(n, **overrides):
+    """A row for an n-residue protein; every per-residue profile follows n."""
+    row = _row(
+        protein_sequence=(SEQ * (n // N + 1))[:n],
+        pipi_edge_mask=[True] * 5 + [False] * (n - 10) + [True] * 5,
+        **{name: [value] * n for name, value in (
+            ("idr_profile", 0.8), ("idr_profile_iupred", 0.6),
+            ("pipi_profile", 3.7), ("pld_profile", 0.9),
+            ("ncpr_profile", 0.1), ("fcr_profile", 0.3),
+            ("hydrophobicity_profile", -1.0), ("entropy_profile", 0.7),
+        )},
+    )
+    row.update(overrides)
+    return row
+
+
+def test_track_labels_never_overflow_their_bar():
+    """Regression: label width is axes geometry, so a hardcoded
+    residues-per-character constant is only right at one sequence length. The
+    old 1.8 overflowed by 1.2x at FUS's 526 aa and 4.3x at BRCA1's 1863, and
+    over-truncated short proteins. Check three lengths so neither failure mode
+    can come back."""
+    from bio_plugins.visualize import TRACK_LABEL_SIZE, _text_data_width
+    for n in (40, 526, 1863):
+        end = 10 + n // 8
+        fig = build_figure(_row_n(n, domain_track=[
+            {"type": "Domain", "start": 10, "end": end,
+             "description": "A very long domain description"},
+        ]))
+        fig.canvas.draw()
+        track = fig.axes[0]
+        width = end - 10 + 1
+        drawn = [t.get_text() for t in track.texts if t.get_text()]
+        assert drawn, f"n={n}: the bar lost its label entirely"
+        measured = _text_data_width(track, drawn[0], TRACK_LABEL_SIZE)
+        assert measured <= width, (
+            f"n={n}: label {drawn[0]!r} is {measured:.1f} residues wide "
+            f"but its bar is only {width}"
+        )
+        _close(fig)
+
+
+def test_track_label_keeps_full_text_when_it_fits():
+    """A label that fits is drawn whole, not abbreviated on principle."""
+    fig = build_figure(_row(domain_track=[
+        {"type": "Domain", "start": 10, "end": 14, "description": "RRM"},
+    ]))
+    assert "RRM" in [t.get_text() for t in fig.axes[0].texts]
+    _close(fig)
+
+
+def test_short_protein_is_not_over_truncated():
+    """The other half of the same bug. At n=40 a 5-residue bar spans an eighth
+    of the axes, which holds ~27 characters; `int(5 / 1.8)` allowed 2."""
     fig = build_figure(_row(domain_track=[
         {"type": "Domain", "start": 10, "end": 14,
          "description": "A very long domain description"},
     ]))
-    label = [t.get_text() for t in fig.axes[0].texts]
-    assert all(len(t) <= 4 for t in label), label
+    drawn = [t.get_text() for t in fig.axes[0].texts if t.get_text()]
+    assert drawn and len(drawn[0]) > 20, drawn
+    _close(fig)
+
+
+def test_tiny_span_is_left_unlabelled_rather_than_smeared():
+    """One residue of a 526-aa protein holds under half a character, so the
+    honest output is no label; the lane and color still identify the span."""
+    fig = build_figure(_row_n(526, domain_track=[
+        {"type": "Domain", "start": 10, "end": 10, "description": "RRM"},
+    ]))
+    assert not [t.get_text() for t in fig.axes[0].texts if t.get_text()]
     _close(fig)
 
 

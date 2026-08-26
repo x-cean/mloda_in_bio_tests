@@ -15,6 +15,15 @@ from ._cache import cached_get_json
 
 MOBIDB_URL = "https://mobidb.org/api/download?acc={accession}&format=json"
 
+# MobiDB appends these two suffixes across most of its namespaces
+# (curated-disorder-merge, homology-domain-merge, prediction-disorder-priority,
+# curated-phase_separation-merge, ...) for its own aggregation of the
+# underlying sources. They are not source databases. Counting them as sources
+# doubled the apparent independent support behind the header's curated
+# phase-separation flag: P35637 lists merge/phasepdb/phasepro/priority, which
+# is two real curations (PhaSePDB, PhasePro), not four.
+AGGREGATE_SUFFIXES = frozenset({"merge", "priority"})
+
 
 def fetch_mobidb(accession):
     """Return the full MobiDB record for an accession (raises FetchError)."""

@@ -84,6 +84,11 @@ LANES = [
 
 FOLDED_TYPES = ("Domain", "Zinc finger")
 
+TRACK_LABEL_SIZE = 6
+# Below this many characters an abbreviation carries no information ("B…"),
+# so the bar is left unlabelled and its color/lane still identify it.
+MIN_TRACK_LABEL_CHARS = 3
+
 # Short forms for the header line; the scatter panel that spelled these out
 # in full was replaced by the per-residue FCR panel.
 DAS_PAPPU_REGIONS = {
@@ -151,6 +156,47 @@ def _header_text(row):
     return line1, line2, line3
 
 
+def _text_data_width(ax, text, fontsize):
+    """Width of `text` in residues, measured on the real renderer.
+
+    The predecessor guessed with a hardcoded 1.8 residues per character. That
+    is pure axes geometry, so it is only right at one sequence length: it was
+    calibrated near 430 aa, overflowed by 1.2x at FUS's 526 (adjacent
+    C-terminal labels overprinted into an unreadable smear) and by 4.3x at
+    BRCA1's 1863, while over-truncating short proteins. It also ignored the
+    string: at 6pt the axes fit ~240 characters of "Basic and acidic residues"
+    but only ~150 of "RRM", because uppercase glyphs are far wider. Measuring
+    removes both errors and needs no constant.
+    """
+    artist = ax.text(0, 0, text, fontsize=fontsize)
+    box = artist.get_window_extent(renderer=ax.figure.canvas.get_renderer())
+    artist.remove()
+    to_data = ax.transData.inverted().transform
+    return to_data((box.x1, 0))[0] - to_data((box.x0, 0))[0]
+
+
+def _fit_label(ax, label, width, fontsize=None):
+    """Longest prefix of `label` that fits inside a `width`-residue bar.
+
+    Returns "" when even a single character plus the ellipsis would spill,
+    which is the honest outcome for a 3-residue compositional-bias span: no
+    label at all beats a label bleeding over its neighbours.
+    """
+    fontsize = TRACK_LABEL_SIZE if fontsize is None else fontsize
+    if _text_data_width(ax, label, fontsize) <= width:
+        return label
+    # Binary search the prefix length; the ellipsis rides along so the
+    # measurement covers what is actually drawn.
+    low, high = 0, len(label)
+    while low < high:
+        mid = (low + high + 1) // 2
+        if _text_data_width(ax, label[:mid] + "…", fontsize) <= width:
+            low = mid
+        else:
+            high = mid - 1
+    return label[:low] + "…" if low >= MIN_TRACK_LABEL_CHARS else ""
+
+
 def _draw_track(ax, track, n_residues):
     ax.set_xlim(1, n_residues)
     ax.set_ylim(0, len(LANES))
@@ -174,16 +220,11 @@ def _draw_track(ax, track, n_residues):
         width = span["end"] - span["start"] + 1
         ax.broken_barh([(span["start"], width)], (i + 0.15, 0.7),
                        facecolors=color, alpha=0.75)
-        label = span["description"] or span["type"]
-        # ~1.8 residues per character at this font size and figure width;
-        # anything longer would spill past its bar into the neighbours.
-        fits = int(width / 1.8)
-        if fits >= 4:
-            if len(label) > fits:
-                label = label[: max(1, fits - 1)] + "…"
+        label = _fit_label(ax, span["description"] or span["type"], width)
+        if label:
             ax.text(span["start"] + width / 2, i + 0.5, label,
-                    ha="center", va="center", fontsize=6, color="white",
-                    clip_on=True)
+                    ha="center", va="center", fontsize=TRACK_LABEL_SIZE,
+                    color="white", clip_on=True)
 
 
 def _shade_folded(ax, track, plddt_regions):
