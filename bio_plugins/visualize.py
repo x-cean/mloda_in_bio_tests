@@ -54,8 +54,10 @@ TRACE_ROWS = [
     ("pipi_profile", "Pi-Pi\n(PScore)", PIPI_COLOR),
     ("ncpr_profile", f"NCPR\n(w={NCPR_WINDOW})", None),
     ("fcr_profile", f"FCR\n(w={NCPR_WINDOW})", None),
+    # Three lines, not two: rotated, "(Kyte-Doolittle, w=21)" on one line is
+    # taller than the panel and ran into the label of the row below.
     ("hydrophobicity_profile",
-     f"Hydropathy\n(Kyte-Doolittle, w={HYDRO_WINDOW})", None),
+     f"Hydropathy\n(Kyte-Doolittle)\nw={HYDRO_WINDOW}", None),
     ("entropy_profile", f"Entropy\n(Shannon, w={ENTROPY_WINDOW})", SEG_COLOR),
 ]
 
