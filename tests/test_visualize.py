@@ -29,6 +29,7 @@ def _row(**overrides):
         "pscore_whole": 13.96,
         "pld_profile": [0.9] * N,
         "ncpr_profile": [0.1] * N,
+        "fcr_profile": [0.3] * N,
         "hydrophobicity_profile": [-1.0] * N,
         "entropy_profile": [0.7] * N,
         "seg_regions": [[2, 8]],
@@ -36,9 +37,8 @@ def _row(**overrides):
         "phase_separation_curated": ["phasepro"],
         "kappa_score": 0.1436,
         "omega_score": 0.3999,
+        "fcr_score": 0.1673,
         "phase_plot_region": 1,
-        "fraction_positive": 0.11,
-        "fraction_negative": 0.09,
     }
     row.update(overrides)
     return row
@@ -48,10 +48,15 @@ def _close(fig):
     plt.close(fig)
 
 
-def test_builds_track_six_rows_and_scatter():
+def test_builds_track_and_seven_shared_x_rows():
+    """The whole-protein scatter was replaced by the per-residue FCR row, so
+    every axes on the figure now shares the residue axis."""
+    from bio_plugins.visualize import TRACE_ROWS
     fig = build_figure(_row())
-    # 1 track + 6 trace rows + 1 scatter
-    assert len(fig.axes) == 8
+    assert len(fig.axes) == 1 + len(TRACE_ROWS) == 8
+    track = fig.axes[0]
+    for ax in fig.axes[1:]:
+        assert ax.get_shared_x_axes().joined(ax, track)
     _close(fig)
 
 
@@ -60,7 +65,7 @@ def test_residue_axis_keeps_its_tick_labels():
     leaving the figure with no residue numbers anywhere."""
     fig = build_figure(_row())
     fig.canvas.draw()  # tick labels are not populated until a draw
-    bottom_row = fig.axes[6]  # last trace row
+    bottom_row = fig.axes[-1]  # last trace row
     assert bottom_row.get_xlabel() == "Residue position"
     labels = bottom_row.get_xticklabels()
     assert labels and labels[0].get_visible()
@@ -124,11 +129,14 @@ def test_undefined_kappa_renders_undefined_not_minus_one():
     _close(fig)
 
 
-def test_nonstandard_sequence_diagram_says_undefined():
-    fig = build_figure(_row(fraction_positive=None, fraction_negative=None,
-                            phase_plot_region=None))
-    texts = " ".join(t.get_text() for ax in fig.axes for t in ax.texts)
-    assert "undefined" in texts
+def test_nonstandard_sequence_header_says_undefined():
+    """localCIDER cannot score U/X/B, so the header must say so rather than
+    print a sentinel or a stale number."""
+    fig = build_figure(_row(kappa_score=None, omega_score=None,
+                            fcr_score=None, phase_plot_region=None))
+    title = fig._suptitle.get_text()
+    assert "Das-Pappu region undefined" in title
+    assert title.count("undefined") >= 4
     _close(fig)
 
 
@@ -137,7 +145,7 @@ def test_panel_order_puts_the_two_signed_quantities_together():
     names = [n for n, _, _ in TRACE_ROWS]
     assert names == [
         "idr_profile", "hydrophobicity_profile", "ncpr_profile",
-        "pipi_profile", "pld_profile", "entropy_profile",
+        "fcr_profile", "pipi_profile", "pld_profile", "entropy_profile",
     ]
 
 
@@ -171,4 +179,42 @@ def test_bar_panels_carry_a_direction_key():
     texts = " ".join(t.get_text() for t in fig.axes[2].texts + fig.axes[3].texts)
     for fragment in ["hydrophobic", "hydrophilic", "basic", "acidic"]:
         assert fragment in texts
+    _close(fig)
+
+
+def test_fcr_panel_is_single_color_bars_with_thresholds():
+    """FCR is never negative, so it gets one color, not a diverging pair,
+    plus the Das-Pappu FCR isolines the removed scatter used to draw."""
+    import matplotlib.colors as mcolors
+    from bio_plugins.visualize import FCR_COLOR, FCR_THRESHOLDS
+    fig = build_figure(_row())
+    fcr_ax = fig.axes[4]
+    bars = fcr_ax.containers[0]
+    assert len(bars) == N
+    expected = mcolors.to_rgba(FCR_COLOR)
+    assert all(b.get_facecolor() == expected for b in bars)
+    drawn = {round(ln.get_ydata()[0], 3) for ln in fcr_ax.lines}
+    assert set(FCR_THRESHOLDS) <= drawn
+    assert fcr_ax.get_ylim()[0] == 0
+    _close(fig)
+
+
+def test_fcr_exposes_charge_that_ncpr_cancels():
+    """The point of the panel: a charge-balanced stretch reads as zero on
+    NCPR but high on FCR, and must not look like an uncharged stretch."""
+    balanced = [0.0] * N          # net zero everywhere
+    mixed = [0.0] * 20 + [0.6] * 20   # first half uncharged, second half charged
+    fig = build_figure(_row(ncpr_profile=balanced, fcr_profile=mixed))
+    fcr_bars = fig.axes[4].containers[0]
+    assert fcr_bars[0].get_height() == 0.0
+    assert fcr_bars[-1].get_height() == 0.6
+    _close(fig)
+
+
+def test_header_carries_fcr_and_region():
+    fig = build_figure(_row())
+    title = fig._suptitle.get_text()
+    assert "FCR 0.167" in title
+    assert "Das-Pappu region 1" in title
+    assert "weak polyampholyte" in title
     _close(fig)

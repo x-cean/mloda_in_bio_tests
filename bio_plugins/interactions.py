@@ -16,8 +16,10 @@ class ChargePatternFeatureGroup(FeatureGroup):
       (Das & Pappu 2013)
     - omega_score: patterning of proline AND charged residues
       (Martin et al. 2016) — a different parameter, computed separately
-    - phase_plot_region: Das-Pappu diagram-of-states class (1-5)
-    - fraction_positive / fraction_negative: the diagram's coordinates
+    - fcr_score: whole-protein fraction of charged residues (f+ + f-)
+    - phase_plot_region: Das-Pappu diagram-of-states class (1-5), reported
+      in the figure header (the scatter panel it used to drive was dropped
+      in favour of a per-residue FCR panel)
 
     localCIDER's -1 sentinel (no charged residues) is stored as None so the
     figure renders "undefined", never the number -1.
@@ -26,9 +28,8 @@ class ChargePatternFeatureGroup(FeatureGroup):
     PROVIDES = [
         "kappa_score",
         "omega_score",
+        "fcr_score",
         "phase_plot_region",
-        "fraction_positive",
-        "fraction_negative",
     ]
 
     @classmethod
@@ -77,9 +78,8 @@ class ChargePatternFeatureGroup(FeatureGroup):
 
             results["kappa_score"].append(kappa)
             results["omega_score"].append(omega)
+            results["fcr_score"].append(params.get_FCR())
             results["phase_plot_region"].append(params.get_phasePlotRegion())
-            results["fraction_positive"].append(params.get_fraction_positive())
-            results["fraction_negative"].append(params.get_fraction_negative())
 
         for name, values in results.items():
             data[name] = values

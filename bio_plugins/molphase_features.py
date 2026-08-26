@@ -31,6 +31,7 @@ class MolPhaseFeaturesFeatureGroup(FeatureGroup):
       window 21
     - ncpr_profile: (R+K - D+E)/window, window 10 (Das-Pappu convention;
       see _windows for why this stays hand-rolled)
+    - fcr_profile: (R+K + D+E)/window, same window as NCPR
 
     pld_profile moved to PlaacFeatureGroup (the real HMM).
 
@@ -44,6 +45,7 @@ class MolPhaseFeaturesFeatureGroup(FeatureGroup):
         "idr_profile_iupred",
         "entropy_profile",
         "ncpr_profile",
+        "fcr_profile",
         "plddt_folded_regions",
         "seg_regions",
         "phase_separation_curated",
@@ -96,17 +98,25 @@ class MolPhaseFeaturesFeatureGroup(FeatureGroup):
                     entropy -= p * math.log2(p)
                 entropy_arr.append(entropy / math.log2(20))  # Normalize over 20 AAs
 
-            ncpr_arr = []
+            # NCPR and FCR are the same two counts combined differently, so
+            # one pass over one window serves both:
+            #   NCPR = (pos - neg)/w  -> net charge, cancels out
+            #   FCR  = (pos + neg)/w  -> total charge, never cancels
+            # A stretch with NCPR ~ 0 is either uncharged or charge-balanced;
+            # only FCR tells those apart.
+            ncpr_arr, fcr_arr = [], []
             for window in sliding_windows(seq, ncpr_window):
                 counts = Counter(window)
                 pos = counts['R'] + counts['K']  # His excluded (Das-Pappu convention)
                 neg = counts['D'] + counts['E']
                 ncpr_arr.append((pos - neg) / len(window))
+                fcr_arr.append((pos + neg) / len(window))
 
             results["idr_profile"].append(consensus)
             results["idr_profile_iupred"].append(iupred)
             results["entropy_profile"].append(entropy_arr)
             results["ncpr_profile"].append(ncpr_arr)
+            results["fcr_profile"].append(fcr_arr)
             results["plddt_folded_regions"].append(plddt_regions)
             results["seg_regions"].append(seg_regions)
             results["phase_separation_curated"].append(curated)

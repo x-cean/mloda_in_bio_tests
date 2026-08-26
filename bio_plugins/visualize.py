@@ -11,17 +11,17 @@ Pipeline shape (every arrow resolved by mloda, not wired here):
       +--> DomainTrackFeatureGroup .... domain_track          (track, row 0)
       +--> MolPhaseFeaturesFeatureGroup idr_profile (MobiDB consensus),
       |                                 idr_profile_iupred,   (row 1)
-      |                                 entropy_profile,      (row 6)
-      |                                 ncpr_profile,         (row 4)
+      |                                 entropy_profile,      (row 7)
+      |                                 ncpr_profile,         (row 3)
+      |                                 fcr_profile,          (row 4)
       |                                 plddt_folded_regions, seg_regions,
       |                                 phase_separation_curated
       +--> PScoreFeatureGroup ......... pipi_profile, pipi_edge_mask,
-      |                                 pscore_whole           (row 2)
-      +--> PlaacFeatureGroup .......... pld_profile            (row 3)
-      +--> InteractionsFeatureGroup ... hydrophobicity_profile (row 5)
+      |                                 pscore_whole           (row 5)
+      +--> PlaacFeatureGroup .......... pld_profile            (row 6)
+      +--> InteractionsFeatureGroup ... hydrophobicity_profile (row 2)
       +--> ChargePatternFeatureGroup .. kappa_score, omega_score,
-      |                                 phase_plot_region,
-      |                                 fraction_positive/negative (row 7)
+      |                                 fcr_score, phase_plot_region (header)
       v
     InfographicFeatureGroup ........... protein_profile_infographic (PNG)
 
@@ -50,6 +50,7 @@ TRACE_ROWS = [
     ("hydrophobicity_profile",
      f"Hydropathy\n(Kyte-Doolittle, w={HYDRO_WINDOW})", None),
     ("ncpr_profile", f"NCPR\n(w={NCPR_WINDOW})", None),
+    ("fcr_profile", f"FCR\n(w={NCPR_WINDOW})", None),
     ("pipi_profile", "Pi-Pi\n(PScore)", "cornflowerblue"),
     ("pld_profile", "PLD\n(PLAAC)", "darkorange"),
     ("entropy_profile", f"Entropy\n(Shannon, w={ENTROPY_WINDOW})",
@@ -61,6 +62,15 @@ TRACE_ROWS = [
 HYDRO_COLORS = ("darkgoldenrod", "darkcyan")   # hydrophobic, hydrophilic
 NCPR_COLORS = ("royalblue", "indianred")       # basic (+), acidic (-)
 
+# FCR counts both signs, so it is never negative and gets a single color:
+# purple, i.e. NCPR's blue and red combined. Same mnemonic as the maths.
+FCR_COLOR = "rebeccapurple"
+
+# Das & Pappu's region boundaries are FCR isolines, which is what the old
+# scatter panel's diagonals were. Drawn here as horizontal thresholds so the
+# classification survives per-residue instead of as one whole-protein dot.
+FCR_THRESHOLDS = (0.25, 0.35)
+
 # Feature-track lanes: (UniProt feature type, color, y-offset)
 LANES = [
     ("Domain", "steelblue"),
@@ -71,12 +81,14 @@ LANES = [
 
 FOLDED_TYPES = ("Domain", "Zinc finger")
 
+# Short forms for the header line; the scatter panel that spelled these out
+# in full was replaced by the per-residue FCR panel.
 DAS_PAPPU_REGIONS = {
-    1: "Weak polyampholyte / polyelectrolyte:\nglobule or tadpole",
-    2: "Boundary region",
-    3: "Strong polyampholyte:\ncoil, hairpin or chimera",
-    4: "Negatively charged strong polyelectrolyte:\nswollen coil",
-    5: "Positively charged strong polyelectrolyte:\nswollen coil",
+    1: "weak polyampholyte, globule/tadpole",
+    2: "boundary",
+    3: "strong polyampholyte, coil/hairpin",
+    4: "acidic strong polyelectrolyte, swollen coil",
+    5: "basic strong polyelectrolyte, swollen coil",
 }
 
 
@@ -106,9 +118,6 @@ def _validate_profiles(row, sequence):
 
 
 def _header_text(row):
-    kappa = row.get("kappa_score")
-    omega = row.get("omega_score")
-    pscore = row.get("pscore_whole")
     curated = row.get("phase_separation_curated")
 
     def num(value, fmt="{:.3f}"):
@@ -120,13 +129,23 @@ def _header_text(row):
         f"{row.get('organism_name', '?')}  |  {review}  |  "
         f"{len(row['protein_sequence'])} aa"
     )
+
+    region = row.get("phase_plot_region")
+    region_text = (
+        f"Das-Pappu region {region} ({DAS_PAPPU_REGIONS.get(region, '?')})"
+        if region is not None else "Das-Pappu region undefined"
+    )
     line2 = (
-        f"kappa {num(kappa)}   omega {num(omega)}   "
-        f"PScore (whole protein) {num(pscore, '{:.2f}')}   "
+        f"kappa {num(row.get('kappa_score'))}   "
+        f"omega {num(row.get('omega_score'))}   "
+        f"FCR {num(row.get('fcr_score'))}   {region_text}"
+    )
+    line3 = (
+        f"PScore (whole protein) {num(row.get('pscore_whole'), '{:.2f}')}   "
         f"curated phase separation: "
         f"{', '.join(curated) if curated else 'not curated'}"
     )
-    return line1, line2
+    return line1, line2, line3
 
 
 def _draw_track(ax, track, n_residues):
@@ -193,36 +212,6 @@ def _sign_key(ax, positive_label, negative_label, positive_color, negative_color
             fontsize=6, color=negative_color, va="bottom", ha="left")
 
 
-def _draw_diagram_of_states(ax, row):
-    fpos = row.get("fraction_positive")
-    fneg = row.get("fraction_negative")
-    region = row.get("phase_plot_region")
-
-    ax.set_xlabel("fraction negative (f-)", fontsize=8)
-    ax.set_ylabel("fraction positive (f+)", fontsize=8)
-    ax.set_title("Das-Pappu diagram of states", fontsize=9)
-    ax.set_xlim(0, 1)
-    ax.set_ylim(0, 1)
-    ax.plot([0, 1], [1, 0], color="gray", linewidth=0.5)
-
-    # Region boundaries of Das & Pappu 2013 (f+ + f- = 0.25 / 0.35, and the
-    # f+ = f- diagonal separating the two strong polyelectrolyte regimes).
-    for total in (0.25, 0.35):
-        ax.plot([0, total], [total, 0], color="gray", linestyle=":", linewidth=0.7)
-    ax.plot([0, 0.5], [0, 0.5], color="gray", linestyle=":", linewidth=0.7)
-
-    if fpos is None or fneg is None:
-        ax.text(0.5, 0.5, "undefined\n(non-standard residues)", ha="center",
-                va="center", fontsize=8, color="firebrick")
-        return
-
-    ax.scatter([fneg], [fpos], s=90, color="firebrick", zorder=5,
-               edgecolor="white")
-    label = DAS_PAPPU_REGIONS.get(region, f"region {region}")
-    ax.text(0.5, 0.92, f"Region {region}: {label}", ha="center", va="top",
-            fontsize=7, transform=ax.transAxes)
-
-
 def build_figure(row):
     """Build the infographic for one row. Pure: no disk, no pyplot state."""
     sequence = row["protein_sequence"]
@@ -233,17 +222,21 @@ def build_figure(row):
     track = row.get("domain_track")
     plddt = row.get("plddt_folded_regions")
 
-    fig = plt.figure(figsize=(11, 15))
+    # One track plus N shared-x trace rows. Everything on the figure now
+    # shares the residue axis; the whole-protein scatter panel was replaced
+    # by the per-residue FCR row.
+    fig = plt.figure(figsize=(11, 14))
     grid = GridSpec(
-        9, 1, figure=fig,
-        height_ratios=[0.9] + [1.0] * 6 + [0.25, 2.4],
-        hspace=0.35, left=0.11, right=0.97, top=0.90, bottom=0.05,
+        1 + len(TRACE_ROWS), 1, figure=fig,
+        height_ratios=[0.9] + [1.0] * len(TRACE_ROWS),
+        hspace=0.35, left=0.11, right=0.97, top=0.90, bottom=0.06,
     )
 
-    line1, line2 = _header_text(row)
+    line1, line2, line3 = _header_text(row)
     fig.suptitle(
-        f"Phase-separation profile: {row.get('gene_id', '?')}\n{line1}\n{line2}",
-        fontsize=10, y=0.975,
+        f"Phase-separation profile: {row.get('gene_id', '?')}\n"
+        f"{line1}\n{line2}\n{line3}",
+        fontsize=10, y=0.982,
     )
 
     track_ax = fig.add_subplot(grid[0])
@@ -313,6 +306,18 @@ def build_figure(row):
             _signed_bars(ax, x, profile, *NCPR_COLORS)
             _sign_key(ax, "basic (+)", "acidic (−)", *NCPR_COLORS)
 
+        elif name == "fcr_profile":
+            # Always >= 0, so a single color rather than a diverging pair.
+            ax.bar(x, profile, width=1.0, color=FCR_COLOR)
+            ax.set_ylim(0, max(max(profile), FCR_THRESHOLDS[-1]) * 1.1)
+            for threshold in FCR_THRESHOLDS:
+                ax.axhline(threshold, color="gray", linestyle=":", linewidth=0.7)
+            ax.text(0.005, 0.94,
+                    f"Das-Pappu thresholds {FCR_THRESHOLDS[0]} / "
+                    f"{FCR_THRESHOLDS[1]}",
+                    transform=ax.transAxes, fontsize=6, color="gray",
+                    va="top", ha="left")
+
         elif name == "entropy_profile":
             ax.plot(x, profile, color="mediumseagreen", linewidth=1.2)
             for start, end in row.get("seg_regions") or []:
@@ -324,14 +329,13 @@ def build_figure(row):
 
     axes[-1].set_xlabel("Residue position", fontsize=9)
 
-    scatter_ax = fig.add_subplot(grid[8])
-    _draw_diagram_of_states(scatter_ax, row)
-
     caption = (
         f"Windowed profiles are truncated at the termini, never zero-padded: "
         f"NCPR w={NCPR_WINDOW} (Das-Pappu convention; even, so 4 before / 5 "
         f"after), hydropathy w={HYDRO_WINDOW}, entropy w={ENTROPY_WINDOW}. "
-        "Entropy is Shannon entropy as an "
+        "NCPR is net charge (cancels out); FCR is total charge (never "
+        "cancels), so a stretch with NCPR near zero is uncharged only if FCR "
+        "is also low. Entropy is Shannon entropy as an "
         "LCR proxy; green bands are curated SEG low-complexity regions. PScore's "
         "per-residue curve is the authors' unvalidated extrapolation of a "
         "whole-protein score; faint segments are its constant-filler edges. "
@@ -381,6 +385,7 @@ class InfographicFeatureGroup(FeatureGroup):
             Feature(name="pscore_whole"),
             Feature(name="pld_profile"),
             Feature(name="ncpr_profile"),
+            Feature(name="fcr_profile"),
             Feature(name="hydrophobicity_profile"),
             Feature(name="entropy_profile"),
             Feature(name="seg_regions"),
@@ -388,9 +393,8 @@ class InfographicFeatureGroup(FeatureGroup):
             Feature(name="phase_separation_curated"),
             Feature(name="kappa_score"),
             Feature(name="omega_score"),
+            Feature(name="fcr_score"),
             Feature(name="phase_plot_region"),
-            Feature(name="fraction_positive"),
-            Feature(name="fraction_negative"),
         }
 
     @classmethod

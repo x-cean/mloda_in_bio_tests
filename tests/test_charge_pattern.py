@@ -23,14 +23,12 @@ def test_kappa_and_omega_are_distinct_real_values():
     assert 0.0 <= row["omega_score"] <= 1.0
 
 
-def test_diagram_of_states_outputs_present():
+def test_whole_protein_fcr_and_region_present():
     row = _run(SEQ)
     assert row["phase_plot_region"] in {1, 2, 3, 4, 5}
-    assert row["fraction_positive"] == pytest.approx(
-        sum(SEQ.count(a) for a in "RK") / len(SEQ)
-    )
-    assert row["fraction_negative"] == pytest.approx(
-        sum(SEQ.count(a) for a in "DE") / len(SEQ)
+    # FCR is the total charged fraction: localCIDER must agree with counting.
+    assert row["fcr_score"] == pytest.approx(
+        sum(SEQ.count(a) for a in "RKDE") / len(SEQ)
     )
 
 

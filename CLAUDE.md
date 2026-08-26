@@ -91,16 +91,31 @@ truncate-at-termini window convention), `_alphabet.nonstandard_residues`,
 | 1 | Disorder overlay | MobiDB-lite consensus + IUPred3-long, divergence shaded | Fetched from the authorities |
 | 2 | Hydropathy | Kyte-Doolittle 1982, raw scale, window 21, **diverging bars** | Exact formula |
 | 3 | NCPR | `(R+K − D+E)/window`, **window 10** (Das-Pappu convention), His excluded, **diverging bars** | Exact formula |
-| 4 | Pi-Pi | **PScore** (Vernon et al. 2018), per-residue | Authors' own program, vendored |
-| 5 | PLD | **PLAAC** (Lancaster et al. 2014), Java subprocess | Authors' own program, vendored |
-| 6 | Entropy | Shannon entropy curve + curated SEG regions as reference marks | Exact formula + curated marks |
-| 7 | Diagram of states | **localCIDER** kappa / Omega / phasePlotRegion | Authors' own package |
+| 4 | FCR | `(R+K + D+E)/window`, window 10, single-color bars, Das-Pappu isolines at 0.25/0.35 | Exact formula |
+| 5 | Pi-Pi | **PScore** (Vernon et al. 2018), per-residue | Authors' own program, vendored |
+| 6 | PLD | **PLAAC** (Lancaster et al. 2014), Java subprocess | Authors' own program, vendored |
+| 7 | Entropy | Shannon entropy curve + curated SEG regions as reference marks | Exact formula + curated marks |
+| — | Header | **localCIDER** kappa / Omega / FCR / phasePlotRegion, whole protein | Authors' own package |
 
-Panel order is deliberate: disorder sets the frame, the two **signed** quantities
-(hydropathy, NCPR) follow as diverging bars because their zero crossing is the point,
-then the two published phase-separation predictors, then complexity. Hydropathy uses an
-oil/water palette (`darkgoldenrod`/`darkcyan`) rather than reusing NCPR's blue/red, so the
-two bar panels are not read as meaning the same thing.
+Panel order is deliberate: disorder sets the frame, then the charge/hydropathy block
+(hydropathy and NCPR as diverging bars because their zero crossing is the point, FCR
+beside NCPR), then the two published phase-separation predictors, then complexity.
+Every axes shares the residue x-axis — there is no whole-protein panel.
+
+**NCPR and FCR are the same two counts combined differently:** NCPR = (pos − neg)/w
+cancels, FCR = (pos + neg)/w does not. A stretch with NCPR ≈ 0 is uncharged only if FCR
+is also low; otherwise it is charge-balanced, which is what kappa measures globally. FCR
+is never negative, so it gets one color (purple = NCPR's blue and red combined) rather
+than a diverging pair. Hydropathy uses an oil/water palette (`darkgoldenrod`/`darkcyan`)
+rather than reusing NCPR's blue/red, so the bar panels are not read as meaning the same
+thing.
+
+**The Das-Pappu diagram-of-states scatter was removed** (2026-08-26). Its region
+boundaries were FCR isolines, so those thresholds (0.25 / 0.35) are now drawn as
+horizontal reference lines on the FCR panel and the region classification is stated in
+the header — position-resolved instead of one whole-protein dot. `fraction_positive` /
+`fraction_negative` were dropped with it; `fcr_score` (localCIDER `get_FCR`) replaced
+them. Restoring the panel means re-adding those two features and a scatter axes.
 
 Header: accession, protein name, organism, review status, length, kappa, omega,
 whole-protein PScore, and MobiDB's curated phase-separation flag.
