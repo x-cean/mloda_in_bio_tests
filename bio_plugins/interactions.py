@@ -2,9 +2,8 @@ import pandas as pd
 from localcider.sequenceParameters import SequenceParameters
 from mloda.provider import FeatureGroup
 
-from ._windows import sliding_windows
-
 from ._alphabet import nonstandard_residues
+from ._windows import sliding_windows
 
 HYDRO_WINDOW = 21  # Kyte-Doolittle's own paper uses 7-21; 21 for structure
 
@@ -121,9 +120,22 @@ class InteractionsFeatureGroup(FeatureGroup):
                     "the sequence group should have raised earlier."
                 )
 
+            # Kyte-Doolittle has no value for U/X/B. Scoring them as 0 would
+            # put a made-up number into every window that touches them, so
+            # the panel is skipped with a stated reason, like PScore/PLAAC.
+            nonstandard = nonstandard_residues(seq)
+            if nonstandard:
+                print(
+                    f"Warning: sequence contains non-standard residues "
+                    f"{nonstandard}; hydropathy skipped (Kyte-Doolittle "
+                    f"has no value for them)."
+                )
+                results_hydro.append(None)
+                continue
+
             hydro_arr = []
             for window in sliding_windows(seq, window_size):
-                hydro_sum = sum(kd_scale.get(aa, 0) for aa in window)
+                hydro_sum = sum(kd_scale[aa] for aa in window)
                 hydro_arr.append(hydro_sum / len(window))
             results_hydro.append(hydro_arr)
 

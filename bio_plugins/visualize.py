@@ -39,6 +39,7 @@ matplotlib.use("Agg")  # headless: no display on this machine
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.gridspec import GridSpec  # noqa: E402
 
+from ._output import output_path  # noqa: E402
 from .interactions import HYDRO_WINDOW  # noqa: E402
 from .molphase_features import ENTROPY_WINDOW, NCPR_WINDOW  # noqa: E402
 
@@ -248,8 +249,18 @@ def _fit_label(ax, label, width, fontsize=None):
     return label[:low] + "…" if low >= MIN_TRACK_LABEL_CHARS else ""
 
 
+def _residue_span(start, end):
+    """(left edge, width) of residues start..end (1-based, inclusive).
+
+    Bars are centred on their residue, so residue i occupies [i-0.5, i+0.5].
+    Every span on the figure goes through this so a domain edge lines up with
+    the bar of the residue it starts on, not half a residue to its right.
+    """
+    return start - 0.5, end - start + 1
+
+
 def _draw_track(ax, track, n_residues):
-    ax.set_xlim(1, n_residues)
+    ax.set_xlim(0.5, n_residues + 0.5)
     # Inverted so LANES reads top-to-bottom as written. Matplotlib puts index
     # 0 at the bottom, which buried Domain (the structural anchor a reader
     # orients by) under three softer annotation lanes.
@@ -275,12 +286,12 @@ def _draw_track(ax, track, n_residues):
         if i is None:
             continue
         color = dict(LANES)[span["type"]]
-        width = span["end"] - span["start"] + 1
-        ax.broken_barh([(span["start"], width)], (i + 0.15, 0.7),
+        left, width = _residue_span(span["start"], span["end"])
+        ax.broken_barh([(left, width)], (i + 0.15, 0.7),
                        facecolors=color, alpha=0.75)
         label = _fit_label(ax, span["description"] or span["type"], width)
         if label:
-            ax.text(span["start"] + width / 2, i + 0.5, label,
+            ax.text(left + width / 2, i + 0.5, label,
                     ha="center", va="center", fontsize=TRACK_LABEL_SIZE,
                     color="white", clip_on=True)
 
@@ -299,12 +310,13 @@ def _mask_spans(mask):
     return spans
 
 
-def _shade_folded(ax, track, plddt_regions):
+def _shade_folded(ax, track):
     """Shade folded domains through a trace row, so peaks read as in/out."""
     domain_color, domain_alpha = DOMAIN_SHADE
     for span in track or []:
         if span["type"] in FOLDED_TYPES:
-            ax.axvspan(span["start"], span["end"], color=domain_color,
+            left, width = _residue_span(span["start"], span["end"])
+            ax.axvspan(left, left + width, color=domain_color,
                        alpha=domain_alpha, linewidth=0)
 
 
@@ -318,10 +330,48 @@ def _rule_plddt(ax, plddt_regions):
     span = high - low
     for start, end in plddt_regions or []:
         ax.broken_barh(
-            [(start, end - start + 1)],
+            [_residue_span(start, end)],
             (high - span * PLDDT_RULE_HEIGHT, span * PLDDT_RULE_HEIGHT),
             facecolors=PLDDT_COLOR, alpha=0.6, linewidth=0,
         )
+
+
+def _draw_disorder(ax, x, consensus, iupred):
+    """MobiDB-lite consensus and IUPred3-long, whichever are available.
+
+    Either source can be down on its own. Each absence is stated on the panel
+    and the surviving curve is still drawn: the panel used to print "IUPred3
+    shown alone" when MobiDB was down and then draw nothing at all.
+    """
+    if consensus is None and iupred is None:
+        ax.text(0.5, 0.5, "Both disorder sources unavailable", ha="center",
+                va="center", transform=ax.transAxes, fontsize=ABSENCE_SIZE,
+                color="firebrick")
+        return
+    if consensus is not None:
+        ax.plot(x, consensus, color="firebrick", linewidth=1.2,
+                label="MobiDB-lite consensus")
+    if iupred is not None:
+        ax.plot(x, iupred, color="black", linestyle="--", linewidth=0.9,
+                label="IUPred3 long")
+    if consensus is not None and iupred is not None:
+        ax.fill_between(x, consensus, iupred, color="firebrick", alpha=0.15,
+                        linewidth=0)
+
+    missing = ("MobiDB consensus unavailable (IUPred3 shown alone)"
+               if consensus is None else
+               "IUPred3 unavailable" if iupred is None else None)
+    if missing:
+        ax.text(0.99, 0.05, missing, ha="right", va="bottom",
+                transform=ax.transAxes, fontsize=ANNOTATION_SIZE,
+                color="firebrick")
+
+    ax.axhline(0.5, color="gray", linestyle="--", linewidth=0.5)
+    ax.set_ylim(-0.05, 1.05)
+    # Above the axes: the curves themselves live in the top-right corner for
+    # disordered proteins, which is most of them here.
+    ax.legend(fontsize=ANNOTATION_SIZE, ncol=2, frameon=False,
+              loc="lower right", bbox_to_anchor=(1.0, 1.0))
 
 
 def _signed_bars(ax, x, profile, positive_color, negative_color):
@@ -400,7 +450,7 @@ def build_figure(row):
         ax = fig.add_subplot(grid[i + 1], sharex=track_ax)
         axes.append(ax)
         profile = row.get(name)
-        _shade_folded(ax, track, plddt)
+        _shade_folded(ax, track)
         ax.set_ylabel(label, fontsize=AXIS_LABEL_SIZE)
         ax.tick_params(labelsize=TICK_SIZE)
         if i < len(TRACE_ROWS) - 1:
@@ -408,31 +458,16 @@ def build_figure(row):
         for side in ("top", "right"):
             ax.spines[side].set_visible(False)
 
-        if profile is None:
+        # The disorder panel has two sources and draws whichever survived, so
+        # it handles its own absences.
+        if profile is None and name != "idr_profile":
             ax.text(0.5, 0.5, _absence_reason(name, row), ha="center",
                     va="center", transform=ax.transAxes, fontsize=ABSENCE_SIZE,
                     color="firebrick")
             continue
 
         if name == "idr_profile":
-            ax.plot(x, profile, color="firebrick", linewidth=1.2,
-                    label="MobiDB-lite consensus")
-            iupred = row.get("idr_profile_iupred")
-            if iupred is not None:
-                ax.plot(x, iupred, color="black", linestyle="--", linewidth=0.9,
-                        label="IUPred3 long")
-                ax.fill_between(x, profile, iupred, color="firebrick",
-                                alpha=0.15, linewidth=0)
-            else:
-                ax.text(0.99, 0.05, "IUPred3 unavailable", ha="right",
-                        va="bottom", transform=ax.transAxes, fontsize=ANNOTATION_SIZE,
-                        color="firebrick")
-            ax.axhline(0.5, color="gray", linestyle="--", linewidth=0.5)
-            ax.set_ylim(-0.05, 1.05)
-            # Above the axes: the curves themselves live in the top-right
-            # corner for disordered proteins, which is most of them here.
-            ax.legend(fontsize=ANNOTATION_SIZE, ncol=2, frameon=False,
-                      loc="lower right", bbox_to_anchor=(1.0, 1.0))
+            _draw_disorder(ax, x, profile, row.get("idr_profile_iupred"))
 
         elif name == "pipi_profile":
             mask = row.get("pipi_edge_mask") or [False] * n
@@ -443,7 +478,9 @@ def build_figure(row):
             interior = [v if not m else None for v, m in zip(profile, mask)]
             ax.plot(x, interior, color=PIPI_COLOR, linewidth=1.2)
             for start, end in _mask_spans(mask):
-                ax.axvspan(start, end, facecolor="none", edgecolor="lightgray",
+                left, width = _residue_span(start, end)
+                ax.axvspan(left, left + width, facecolor="none",
+                           edgecolor="lightgray",
                            hatch="///", linewidth=0, zorder=0)
             # The per-residue curve is the authors' unvalidated extrapolation;
             # the whole-protein score is what they did validate. Drawing it
@@ -464,13 +501,15 @@ def build_figure(row):
                 # Below the line, not on it: at 0.94 the text sat exactly under
                 # the reference line and was struck through by it. Inside the
                 # axes, not off the right edge, where it was clipped away.
-                ax.annotate(
-                    f"whole-protein PScore {whole:.2f} — validated; "
+                # Above the axes, like the disorder legend. Inside, it ran
+                # over the hatched filler and was crossed by the curve
+                # wherever the per-residue score peaks near the whole score.
+                ax.text(
+                    1.0, 1.02,
+                    f"- - whole-protein PScore {whole:.2f} (validated); "
                     f"the curve is the authors' per-residue extrapolation",
-                    xy=(0.005, whole), xycoords=("axes fraction", "data"),
-                    xytext=(0, -4), textcoords="offset points",
-                    fontsize=ANNOTATION_SIZE, color="dimgray",
-                    va="top", ha="left",
+                    transform=ax.transAxes, fontsize=ANNOTATION_SIZE,
+                    color="dimgray", va="bottom", ha="right",
                 )
 
         elif name == "pld_profile":
@@ -520,7 +559,7 @@ def build_figure(row):
                 floor = low - pad
                 height = (high + pad - floor) * SEG_BAND_HEIGHT
                 for start, end in seg:
-                    ax.broken_barh([(start, end - start + 1)], (floor, height),
+                    ax.broken_barh([_residue_span(start, end)], (floor, height),
                                    facecolors=SEG_COLOR, alpha=0.55,
                                    linewidth=0)
                 ax.text(0.005, 0.94, "▄ curated SEG low-complexity",
@@ -558,19 +597,20 @@ def build_figure(row):
 
 
 def _absence_reason(name, row):
-    if name == "idr_profile":
-        return "MobiDB consensus unavailable (IUPred3 shown alone below)"
     if name == "pipi_profile":
         return "PScore unavailable for this sequence"
     if name == "pld_profile":
         return "PLAAC unavailable for this sequence"
+    if name == "hydrophobicity_profile":
+        return ("Kyte-Doolittle undefined: sequence contains non-standard "
+                "residues")
     return f"{name} unavailable"
 
 
 class InfographicFeatureGroup(FeatureGroup):
     """
-    Renders the phase-separation infographic: a curated feature track, six
-    per-residue rows, and the Das-Pappu diagram of states.
+    Renders the phase-separation infographic: a curated feature track and
+    seven per-residue rows on one shared residue axis.
     """
 
     @classmethod
@@ -614,9 +654,9 @@ class InfographicFeatureGroup(FeatureGroup):
             fig = build_figure(row)
             # gene_id can be user input; keep the filename filesystem-safe.
             safe_id = re.sub(r"[^A-Za-z0-9._-]", "_", str(row["gene_id"]))
-            output_path = f"{safe_id}_molphase_profile.png"
-            fig.savefig(output_path, dpi=200)
+            path = output_path(f"{safe_id}_molphase_profile.png")
+            fig.savefig(path, dpi=200)
             plt.close(fig)
-            results.append(f"Saved infographic as {output_path}")
+            results.append(str(path))
 
         return pd.Series(results, index=data.index)

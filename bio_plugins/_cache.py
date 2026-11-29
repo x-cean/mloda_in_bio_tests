@@ -11,6 +11,7 @@ of CWD). The directory is gitignored. cli.py's --refresh flag calls
 set_refresh(True) to bypass reads for one run; writes still happen.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -36,6 +37,18 @@ def _safe_key(key: str) -> str:
 
 def _path(source: str, key: str):
     return CACHE_DIR / _safe_key(source) / (_safe_key(key) + ".json")
+
+
+def sequence_key(accession: str, sequence: str) -> str:
+    """Cache key for results computed FROM a sequence (PScore, PLAAC).
+
+    Keyed by accession alone, a revised UniProt sequence would silently reuse
+    scores computed on the old one, and a cache hit skips the letter-by-letter
+    alignment check that runs on fresh output. The hash makes a new sequence
+    a new key.
+    """
+    digest = hashlib.sha256(sequence.encode()).hexdigest()[:16]
+    return f"{accession}_{digest}"
 
 
 def cache_read(source: str, key: str):

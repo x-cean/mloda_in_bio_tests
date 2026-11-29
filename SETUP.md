@@ -3,7 +3,11 @@
 ## Quick start on a fresh machine
 
 ```bash
-sudo apt install python3.12-venv default-jre    # the only steps needing sudo
+# Linux (Debian/Ubuntu)                         # the only step needing sudo
+sudo apt install python3.12-venv default-jre
+# macOS (Homebrew)
+brew install python@3.12 openjdk
+
 git clone git@github.com:x-cean/mloda_in_bio_tests.git
 cd mloda_in_bio_tests
 ./setup.sh                                       # venv + deps + PScore data + tests
@@ -14,15 +18,20 @@ cd mloda_in_bio_tests
 
 ## What the prerequisites are for
 
-- `python3.12-venv` — this box ships Python 3.12 without `ensurepip`, so `python3 -m venv` fails without it.
-- `default-jre` — PLAAC (panel 3, prion-like domains) is a Java program run as a subprocess. OpenJDK 21 verified working.
+- **Python 3.12** — the dependency pins target it. `setup.sh` prefers `python3.12`
+  over a bare `python3`, which is often newer (3.13 on many Macs). On Debian/Ubuntu
+  the `python3.12-venv` package is needed because the system Python ships without
+  `ensurepip`.
+- **A Java runtime** — PLAAC (the PLD panel) is a Java program run as a subprocess.
+  OpenJDK 8 and 21 are both verified working. On macOS, `/usr/bin/java` exists even
+  with no JDK installed, so `setup.sh` checks that `java -version` actually runs.
 
-There is no C compiler here and none is needed: every pinned dependency ships a wheel or is pure Python.
+No C compiler is needed: every pinned dependency ships a wheel or is pure Python.
 
 ## Manual setup (what setup.sh does)
 
 ```bash
-python3 -m venv .venv
+python3.12 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 
 # PScore's database: 26 MB download, ~135 MB unpacked, deliberately not in git
@@ -31,7 +40,7 @@ curl -fL -o /tmp/pscore.tgz \
 tar -xzf /tmp/pscore.tgz -C /tmp
 mv /tmp/SourceCodeS2/DBS vendor/pscore/DBS
 
-.venv/bin/python -m pytest tests/     # 63 tests, ~7s
+.venv/bin/python -m pytest tests/     # 95 tests, ~13s
 ```
 
 ## Running
@@ -43,13 +52,21 @@ mv /tmp/SourceCodeS2/DBS vendor/pscore/DBS
 .venv/bin/python cli.py                       # interactive, prompts for organism
 ```
 
-Add `--refresh` to either entry point to ignore cached API responses.
+Flags shared by both entry points:
+
+- `--out DIR` — write the PNG and `mloda_audit_trace.log` to `DIR` (default: the CWD)
+- `--refresh` — ignore cached API responses
+- `--debug` — on failure, show mloda's full traceback instead of the two-line root cause
+
+Accessions are checked against UniProt's format before any request, so a typo
+fails immediately.
 
 A bare symbol often matches many species — `FUS` alone resolves to reviewed entries
 in human, mouse, fly, *E. coli* and more, so the run stops and prints the candidates
 rather than guessing. Pass `--organism` or `--uniprot` to disambiguate.
 
-Output: `<gene_id>_molphase_profile.png` and `mloda_audit_trace.log` in the CWD.
+Output: `<gene_id>_molphase_profile.png` and `mloda_audit_trace.log` in `--out`
+(the CWD by default). A `--uniprot` run names the file `Protein_<accession>_...`.
 
 ## Network, cache, and degradation
 
@@ -69,6 +86,12 @@ annotated on the figure — not the whole run.
 ## Vendored tools (not on PyPI)
 
 - **PLAAC** — precompiled JAR (MIT) from https://github.com/whitehead/plaac, committed at `vendor/plaac/plaac.jar` with its license. Needs the JRE above.
-- **PScore** — the Vernon et al. eLife 31486 supplement program, committed at `vendor/pscore/`; its `DBS` data directory is fetched by `setup.sh` (see above). Runs on Python 3 with numpy only.
+- **PScore** — the Vernon et al. eLife 31486 supplement program, committed at `vendor/pscore/` with a `NOTICE` giving its source and citation; its `DBS` data directory is fetched by `setup.sh` (see above). Runs on Python 3 with numpy only.
+
+## Continuous integration
+
+`.github/workflows/tests.yml` runs the suite on every push and pull request,
+with a JRE and the PScore database (cached after the first run), so the two
+real-binary tests run there instead of skipping.
 
 See CLAUDE.md for what each tool backs on the figure.

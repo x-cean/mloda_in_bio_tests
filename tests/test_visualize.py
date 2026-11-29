@@ -301,3 +301,55 @@ def test_header_carries_fcr_and_region():
     assert "Das-Pappu region 1" in title
     assert "weak polyampholyte" in title
     _close(fig)
+
+
+def test_missing_consensus_still_draws_iupred():
+    """Regression: with MobiDB down the panel said "IUPred3 shown alone" and
+    then drew nothing, because the generic absence branch skipped the row."""
+    fig = build_figure(_row(idr_profile=None))
+    disorder = _panel(fig, "idr_profile")
+    curves = [ln for ln in disorder.lines if len(ln.get_xdata()) == N]
+    assert [ln.get_label() for ln in curves] == ["IUPred3 long"]
+    _close(fig)
+
+
+def test_nonstandard_hydropathy_states_the_reason():
+    fig = build_figure(_row(hydrophobicity_profile=None))
+    texts = " ".join(t.get_text()
+                     for t in _panel(fig, "hydrophobicity_profile").texts)
+    assert "non-standard residues" in texts
+    _close(fig)
+
+
+def test_spans_line_up_with_residue_bars():
+    """Bars are centred on their residue, so residue i covers [i-0.5, i+0.5].
+    Track bars, domain shading and pLDDT rules must start on the same edge,
+    not half a residue to the right of it."""
+    fig = build_figure(_row(
+        domain_track=[{"type": "Domain", "start": 10, "end": 25,
+                       "description": "RRM"}],
+        plddt_folded_regions=[[12, 24]],
+    ))
+    track_bar = fig.axes[0].collections[0].get_paths()[0].get_extents()
+    assert (track_bar.x0, track_bar.x1) == (9.5, 25.5)
+
+    ncpr = _panel(fig, "ncpr_profile")
+    shade = ncpr.patches[0].get_path().get_extents(ncpr.patches[0].get_patch_transform())
+    assert (shade.x0, shade.x1) == (9.5, 25.5)
+    first_bar = ncpr.containers[0][9]   # residue 10
+    assert first_bar.get_x() == 9.5
+
+    plddt_rule = ncpr.collections[-1].get_paths()[0].get_extents()
+    assert (plddt_rule.x0, plddt_rule.x1) == (11.5, 24.5)
+    _close(fig)
+
+
+def test_pscore_reference_label_sits_above_the_data():
+    """Inside the axes it was crossed by the curve and ran over the hatched
+    filler; above the axes it can collide with neither."""
+    fig = build_figure(_row())
+    pipi = _panel(fig, "pipi_profile")
+    label = next(t for t in pipi.texts if "whole-protein PScore" in t.get_text())
+    assert label.get_transform() == pipi.transAxes
+    assert label.get_position()[1] > 1.0
+    _close(fig)

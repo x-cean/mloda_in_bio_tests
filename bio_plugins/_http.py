@@ -26,7 +26,9 @@ def get_json(url: str, *, timeout=TIMEOUT, retries: int = RETRIES):
     never returns None and never fabricates data.
     """
     last_error = None
+    attempts = 0
     for attempt in range(1 + retries):
+        attempts += 1
         try:
             response = requests.get(url, timeout=timeout)
         except requests.RequestException as exc:
@@ -43,4 +45,4 @@ def get_json(url: str, *, timeout=TIMEOUT, retries: int = RETRIES):
         if 400 <= response.status_code < 500:
             break
 
-    raise FetchError(f"GET {url} failed after {1 + retries} attempt(s): {last_error}")
+    raise FetchError(f"GET {url} failed after {attempts} attempt(s): {last_error}")

@@ -20,7 +20,7 @@ import pandas as pd
 from mloda.provider import FeatureGroup
 
 from ._alphabet import nonstandard_residues
-from ._cache import cache_read, cache_write
+from ._cache import cache_read, cache_write, sequence_key
 
 PLAAC_JAR = Path(__file__).resolve().parent.parent / "vendor" / "plaac" / "plaac.jar"
 TIMEOUT_S = 120
@@ -147,7 +147,8 @@ class PlaacFeatureGroup(FeatureGroup):
                 profiles.append(None)
                 continue
 
-            cached = cache_read("plaac", uid)
+            key = sequence_key(uid, seq)
+            cached = cache_read("plaac", key)
             if cached is None:
                 try:
                     text = run_plaac(seq, uid)
@@ -158,7 +159,7 @@ class PlaacFeatureGroup(FeatureGroup):
                     profiles.append(None)
                     continue
                 cached = {"profile": parse_prd_posterior(text, seq)}
-                cache_write("plaac", uid, cached)
+                cache_write("plaac", key, cached)
             profiles.append(cached["profile"])
 
         data["pld_profile"] = profiles

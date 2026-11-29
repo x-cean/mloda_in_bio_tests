@@ -16,22 +16,28 @@ nothing is ever fabricated to fill a gap.
 
 ## Environment & commands
 
-The repo has its own venv at `.venv` (Python 3.12), created from `requirements.txt`.
-See `SETUP.md` for the two `sudo apt` prerequisites (`python3.12-venv`, `default-jre`) —
-this box has no `ensurepip` and no C compiler, so every dependency must ship a wheel or be
-pure Python.
+The repo has its own venv at `.venv` (Python 3.12), created from `requirements.txt` by
+`setup.sh`. Prerequisites are Python 3.12 and a JRE (`SETUP.md` covers apt and Homebrew).
+No C compiler is assumed, so every dependency must ship a wheel or be pure Python.
 
 ```bash
-.venv/bin/python cli.py             # interactive: gene symbol or UniProt accession
-.venv/bin/python cli.py --refresh   # ignore cached API responses
-.venv/bin/python main.py [GENE]     # non-interactive single run (default MORF8)
-.venv/bin/python -m pytest tests/   # 77 tests, ~17s
+.venv/bin/python cli.py                       # interactive: symbol or accession
+.venv/bin/python main.py --uniprot P35637     # non-interactive
+.venv/bin/python main.py FUS --organism 9606 --out figs/
+.venv/bin/python -m pytest tests/             # 95 tests, ~13s
 ```
 
-Both entry points write `<gene_id>_molphase_profile.png` and `mloda_audit_trace.log` into
-the CWD. `.gitignore` covers `*molphase_profile.png` and `*.log`, but
-`BRCA1/FUS/TP53_molphase_profile.png` were committed before that rule and are kept
-deliberately as a before/after baseline.
+Shared flags: `--out DIR`, `--refresh` (ignore cache), `--debug` (full mloda traceback).
+Both entry points are thin: `pipeline.py` holds accession validation, the `run_all`
+call, the output directory (`bio_plugins/_output.py`) and error unwrapping. mloda
+re-raises plugin errors as `Exception(traceback, "An error occurred: <msg>...")` and also
+logs them to the root logger; `pipeline.run` reports only the root cause unless `--debug`.
+
+Output is `<gene_id>_molphase_profile.png` plus `mloda_audit_trace.log` in `--out`
+(default CWD). `.gitignore` covers both patterns. `docs/FUS_profile.png` is the README
+figure (regenerate it after visual changes); `docs/before/` keeps the first-version
+BRCA1/FUS/TP53 figures as a before/after baseline. CI (`.github/workflows/tests.yml`)
+runs pytest with a JRE and the cached PScore DBS.
 
 Raw API responses and subprocess results are cached under `.mloda_cache/` (gitignored),
 so only the first run per accession touches the network. A cold FUS run is ~13s, of which
@@ -193,6 +199,12 @@ pLDDT as a third curve on panel 1.
   where there are two (PhaSePDB, PhasePro). `_mobidb.AGGREGATE_SUFFIXES` filters them, as a
   denylist so a genuinely new curation database still surfaces. Apply it to any other
   `curated-*` or `derived-*` key set that gets read.
+- **Tool caches are keyed by sequence, not just accession.** PScore and PLAAC results
+  are stored under `sequence_key(accession, sequence)`, so a revised UniProt sequence
+  cannot reuse stale scores (a cache hit skips the alignment check).
+- **Spans use residue edges.** Bars are centred on residues, so residue i covers
+  [i-0.5, i+0.5]. Every span (track, shading, pLDDT rule, SEG band, PScore hatch) goes
+  through `visualize._residue_span`; never pass a raw `start`.
 - **PScore numbers from the second residue.** Output position `p` maps to sequence residue
   `p+1`; residues 1, n-1 and n get no score. The wrapper validates the mapping
   letter-by-letter and raises if it ever changes.
