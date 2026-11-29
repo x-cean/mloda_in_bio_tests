@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # One-shot setup for a fresh clone. Idempotent: safe to re-run.
 #
-# Prerequisites you must install yourself (they need sudo):
-#   sudo apt install python3.12-venv default-jre
+# Prerequisites you must install yourself:
+#   Linux (Debian/Ubuntu): sudo apt install python3.12-venv default-jre
+#   macOS (Homebrew):      brew install python@3.12 openjdk
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -11,19 +12,29 @@ PSCORE_TGZ_URL="https://cdn.elifesciences.org/articles/31486/elife-31486-code2-v
 
 step() { printf '\n=== %s ===\n' "$1"; }
 
+if [ "$(uname)" = "Darwin" ]; then
+  py_hint="brew install python@3.12"; java_hint="brew install openjdk"
+else
+  py_hint="sudo apt install python3.12-venv"; java_hint="sudo apt install default-jre"
+fi
+
 step "Checking prerequisites"
-python3 -m ensurepip --version >/dev/null 2>&1 || {
-  echo "ERROR: python3 venv support missing. Run: sudo apt install python3.12-venv" >&2
+# The dependency pins target 3.12; a bare python3 may be newer (3.13 on many
+# Macs), so prefer the exact version when it is installed.
+PYTHON=$(command -v python3.12 || command -v python3 || true)
+[ -n "$PYTHON" ] || { echo "ERROR: no python3 found. Run: $py_hint" >&2; exit 1; }
+"$PYTHON" -m ensurepip --version >/dev/null 2>&1 || {
+  echo "ERROR: $PYTHON has no venv support. Run: $py_hint" >&2
   exit 1
 }
-command -v java >/dev/null 2>&1 || {
-  echo "ERROR: no Java runtime (PLAAC needs it). Run: sudo apt install default-jre" >&2
+command -v java >/dev/null 2>&1 && java -version >/dev/null 2>&1 || {
+  echo "ERROR: no Java runtime (PLAAC needs one). Run: $java_hint" >&2
   exit 1
 }
-echo "python3 $(python3 --version 2>&1 | cut -d' ' -f2), java present"
+echo "$("$PYTHON" --version 2>&1) at $PYTHON, java present"
 
 step "Creating .venv and installing pinned dependencies"
-[ -d .venv ] || python3 -m venv .venv
+[ -d .venv ] || "$PYTHON" -m venv .venv
 .venv/bin/pip install --quiet --upgrade pip
 .venv/bin/pip install --quiet -r requirements.txt
 echo "installed"
