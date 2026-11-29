@@ -28,7 +28,7 @@ import pandas as pd
 from mloda.provider import FeatureGroup
 
 from ._alphabet import nonstandard_residues
-from ._cache import cache_read, cache_write
+from ._cache import cache_read, cache_write, sequence_key
 
 PSCORE_DIR = Path(__file__).resolve().parent.parent / "vendor" / "pscore"
 PSCORE_SCRIPT = "elife_phase_separation_predictor.py"
@@ -172,7 +172,8 @@ class PScoreFeatureGroup(FeatureGroup):
                 wholes.append(None)
                 continue
 
-            cached = cache_read("pscore", uid)
+            key = sequence_key(uid, seq)
+            cached = cache_read("pscore", key)
             if cached is None:
                 try:
                     text = run_pscore(seq, uid)
@@ -188,7 +189,7 @@ class PScoreFeatureGroup(FeatureGroup):
                     continue
                 profile, mask, whole = parse_residue_scores(text, seq)
                 cached = {"profile": profile, "edge_mask": mask, "whole": whole}
-                cache_write("pscore", uid, cached)
+                cache_write("pscore", key, cached)
 
             if cached["profile"] is None:
                 print(

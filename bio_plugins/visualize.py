@@ -39,6 +39,7 @@ matplotlib.use("Agg")  # headless: no display on this machine
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.gridspec import GridSpec  # noqa: E402
 
+from ._output import output_path  # noqa: E402
 from .interactions import HYDRO_WINDOW  # noqa: E402
 from .molphase_features import ENTROPY_WINDOW, NCPR_WINDOW  # noqa: E402
 
@@ -653,9 +654,9 @@ class InfographicFeatureGroup(FeatureGroup):
             fig = build_figure(row)
             # gene_id can be user input; keep the filename filesystem-safe.
             safe_id = re.sub(r"[^A-Za-z0-9._-]", "_", str(row["gene_id"]))
-            output_path = f"{safe_id}_molphase_profile.png"
-            fig.savefig(output_path, dpi=200)
+            path = output_path(f"{safe_id}_molphase_profile.png")
+            fig.savefig(path, dpi=200)
             plt.close(fig)
-            results.append(f"Saved infographic as {output_path}")
+            results.append(str(path))
 
         return pd.Series(results, index=data.index)

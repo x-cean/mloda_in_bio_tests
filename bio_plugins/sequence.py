@@ -30,6 +30,21 @@ class AmbiguousGeneError(ValueError):
         )
 
 
+def _protein_name(record):
+    """Recommended full name, else the first submitted name, else None.
+
+    Search results and full entries share the proteinDescription shape, so
+    both paths read names through here.
+    """
+    description = record.get("proteinDescription", {})
+    return (
+        description.get("recommendedName", {}).get("fullName", {}).get("value")
+        or (description.get("submissionNames") or [{}])[0]
+        .get("fullName", {})
+        .get("value")
+    )
+
+
 def resolve_gene_symbol(gene_id, organism_id=None):
     """Search reviewed UniProt entries for a gene symbol.
 
@@ -49,19 +64,11 @@ def resolve_gene_symbol(gene_id, organism_id=None):
 
     candidates = []
     for result in data.get("results", []):
-        description = result.get("proteinDescription", {})
-        name = (
-            description.get("recommendedName", {}).get("fullName", {}).get("value")
-            or (description.get("submissionNames") or [{}])[0]
-            .get("fullName", {})
-            .get("value")
-            or "?"
-        )
         candidates.append(
             {
                 "accession": result["primaryAccession"],
                 "organism": result.get("organism", {}).get("scientificName", "?"),
-                "name": name,
+                "name": _protein_name(result) or "?",
             }
         )
     return candidates
@@ -137,14 +144,7 @@ class ProteinSequenceFeatureGroup(FeatureGroup):
             except KeyError:
                 raise ValueError(f"UniProt entry {accession} carries no sequence.")
 
-            description = entry.get("proteinDescription", {})
-            protein_name = (
-                description.get("recommendedName", {}).get("fullName", {}).get("value")
-                or (description.get("submissionNames") or [{}])[0]
-                .get("fullName", {})
-                .get("value")
-                or gene_id
-            )
+            protein_name = _protein_name(entry) or gene_id
             organism_name = entry.get("organism", {}).get("scientificName", "?")
             reviewed = entry.get("entryType") == "UniProtKB reviewed (Swiss-Prot)"
 

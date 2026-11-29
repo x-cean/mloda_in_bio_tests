@@ -4,6 +4,8 @@ from typing import Any, Set
 
 from mloda.core.abstract_plugins.function_extender import Extender, ExtenderHook
 
+from ._output import output_path
+
 LOG_FILE = "mloda_audit_trace.log"
 
 logger = logging.getLogger("MLODA_Audit")
@@ -13,8 +15,15 @@ def _ensure_handler() -> None:
     # Attached on first use, not at import: importing bio_plugins must not
     # create files or reconfigure the root logger (the old module-level
     # basicConfig call did both).
+    # Re-pointed when the output directory changes between runs in one
+    # process, so each run's trace lands beside its figure.
+    path = str(output_path(LOG_FILE).resolve())
+    for handler in list(logger.handlers):
+        if getattr(handler, "baseFilename", None) != path:
+            handler.close()
+            logger.removeHandler(handler)
     if not logger.handlers:
-        handler = logging.FileHandler(LOG_FILE)
+        handler = logging.FileHandler(path)
         handler.setFormatter(
             logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
         )

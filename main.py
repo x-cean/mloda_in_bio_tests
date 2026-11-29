@@ -3,61 +3,32 @@
     python main.py --uniprot P35637            # exact, no lookup, recommended
     python main.py FUS --organism 9606         # symbol + NCBI taxon id
     python main.py MORF8                       # symbol alone (must be unambiguous)
+    python main.py FUS --organism 9606 --out figures/
 """
 
 import argparse
-import sys
 
-from bio_plugins import *
-from bio_plugins._cache import set_refresh
-from bio_plugins.audit_extender import ComplianceAuditExtender
+from pipeline import PipelineError, fail, normalize_accession, run
 from bio_plugins.sequence import AmbiguousGeneError, resolve_gene_symbol
-from mloda.user import mloda, PluginLoader
 
 
-def run_pipeline(gene_id=None, uniprot=None, organism_id=None, refresh=False):
-    if not gene_id and not uniprot:
-        raise ValueError("Pass a gene symbol or --uniprot ACCESSION.")
-    if refresh:
-        set_refresh(True)
+def resolve(gene, organism_id):
+    """Symbol -> the single matching reviewed accession, or exit with the list.
 
-    # Resolve the symbol up front rather than inside the DAG: mloda wraps
-    # plugin exceptions in a generic Exception carrying a stringified
-    # traceback, so an ambiguity raised in there reaches the user as a wall
-    # of text instead of the candidate list.
-    if not uniprot:
-        candidates = resolve_gene_symbol(gene_id, organism_id)
-        if not candidates:
-            raise ValueError(
-                f"No reviewed UniProt entry matches {gene_id!r}"
-                + (f" for organism_id {organism_id}." if organism_id else ".")
-            )
-        if len(candidates) > 1:
-            raise AmbiguousGeneError(gene_id, candidates)
-        uniprot = candidates[0]["accession"]
-        print(f"Resolved {gene_id} -> {uniprot} "
-              f"({candidates[0]['organism']}: {candidates[0]['name']})")
-
-    columns = {
-        "gene_id": [gene_id or f"Protein_{uniprot}"],
-        "uniprot_query": [uniprot],
-    }
-
-    PluginLoader.all()
-
-    target = uniprot or gene_id
-    print(f"Requesting protein_profile_infographic for {target}")
-    print("Executing MLODA pipeline...\n")
-
-    result = mloda.run_all(
-        features=["protein_profile_infographic"],
-        compute_frameworks=["PandasDataFrame"],
-        api_data={"GeneData": columns},
-        function_extender=[ComplianceAuditExtender()],
-    )
-
-    print(result[0])
-    return result
+    Resolved here rather than inside the DAG so an ambiguity reaches the user
+    as the candidate list, not as an exception mloda has wrapped.
+    """
+    candidates = resolve_gene_symbol(gene, organism_id)
+    if not candidates:
+        fail(f"No reviewed UniProt entry matches {gene!r}"
+             + (f" for organism_id {organism_id}." if organism_id else "."),
+             code=2)
+    if len(candidates) > 1:
+        fail(str(AmbiguousGeneError(gene, candidates)),
+             "Rerun with --organism <taxid> or --uniprot <accession>.", code=2)
+    c = candidates[0]
+    print(f"Resolved {gene} -> {c['accession']} ({c['organism']}: {c['name']})")
+    return c["accession"]
 
 
 def main():
@@ -67,22 +38,31 @@ def main():
     parser.add_argument("gene", nargs="?", help="gene symbol, e.g. FUS")
     parser.add_argument("--uniprot", help="UniProt accession, e.g. P35637")
     parser.add_argument("--organism", help="NCBI taxon id, e.g. 9606 for human")
+    parser.add_argument("--out", default=".",
+                        help="directory for the PNG and audit log (default: .)")
     parser.add_argument("--refresh", action="store_true",
                         help="ignore cached API responses")
+    parser.add_argument("--debug", action="store_true",
+                        help="show mloda's full traceback on failure")
     args = parser.parse_args()
 
     if not args.gene and not args.uniprot:
         parser.error("give a gene symbol or --uniprot ACCESSION")
 
+    if args.uniprot:
+        try:
+            accession = normalize_accession(args.uniprot)
+        except ValueError as exc:
+            fail(str(exc), code=2)
+    else:
+        accession = resolve(args.gene, args.organism)
+
+    print(f"Running the mloda pipeline for {accession}...", flush=True)
     try:
-        run_pipeline(args.gene, args.uniprot, args.organism, args.refresh)
-    except (AmbiguousGeneError, ValueError) as exc:
-        # A symbol like FUS matches reviewed entries in many species; make the
-        # fix obvious rather than dumping a traceback.
-        print(f"\n{exc}\n", file=sys.stderr)
-        print("Rerun with --organism <taxid> or --uniprot <accession>.",
-              file=sys.stderr)
-        sys.exit(2)
+        path = run(accession, args.gene, args.out, args.refresh, args.debug)
+    except PipelineError as exc:
+        fail(str(exc), "Rerun with --debug for the full traceback.")
+    print(f"Saved {path}")
 
 
 if __name__ == "__main__":

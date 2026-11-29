@@ -1,11 +1,10 @@
+"""Interactive single-protein run. See main.py for the scriptable version."""
+
 import argparse
 import sys
 
-from bio_plugins import *
-from bio_plugins._cache import set_refresh
-from bio_plugins.audit_extender import ComplianceAuditExtender
+from pipeline import PipelineError, fail, normalize_accession, run
 from bio_plugins.sequence import resolve_gene_symbol
-from mloda.user import mloda, PluginLoader
 
 # Short list for the organism prompt; anything else is entered as a raw
 # NCBI taxon id. No filter is allowed but ambiguity then falls to the
@@ -92,24 +91,22 @@ def resolve_symbol_interactive(symbol, organism_id):
 
 def main():
     parser = argparse.ArgumentParser(description="MLODA Bio-Pipeline CLI")
+    parser.add_argument("--out", default=".",
+                        help="directory for the PNG and audit log (default: .)")
     parser.add_argument("--refresh", action="store_true",
                         help="ignore cached API responses for this run")
+    parser.add_argument("--debug", action="store_true",
+                        help="show mloda's full traceback on failure")
     args = parser.parse_args()
-    if args.refresh:
-        set_refresh(True)
 
     print_banner()
-
-    # Initialize all MLODA core plugins (including compute frameworks)
-    PluginLoader.all()
 
     print("Select input type:")
     print("1: Gene Symbol (e.g., FUS, TP53)")
     print("2: UniProt Accession ID (e.g., P04637)")
 
     choice = ask("\nEnter choice (1 or 2): ")
-
-    if choice not in ['1', '2']:
+    if choice not in ("1", "2"):
         print("Invalid choice. Exiting.")
         sys.exit(1)
 
@@ -118,38 +115,25 @@ def main():
         print("ID cannot be empty. Exiting.")
         sys.exit(1)
 
-    # Both paths hand the DAG an explicit accession via uniprot_query: the
-    # symbol path resolves it up front so ambiguity is settled interactively
-    # here rather than raising mid-pipeline. gene_id stays the friendly name
-    # for figure titles, and must never reuse a produced feature name
-    # (uniprot_id) or the graph acquires a cycle.
-    if choice == '1':
+    # Both paths end at an explicit accession: the symbol path resolves it
+    # here so ambiguity is settled interactively rather than mid-pipeline.
+    if choice == "1":
         organism_id = ask_organism()
         accession = resolve_symbol_interactive(identifier, organism_id)
-        api_data = {
-            "GeneData": {
-                "gene_id": [identifier],
-                "uniprot_query": [accession],
-            }
-        }
+        display_name = identifier
     else:
-        api_data = {
-            "GeneData": {
-                "gene_id": [f"Protein_{identifier}"],
-                "uniprot_query": [identifier],
-            }
-        }
+        try:
+            accession = normalize_accession(identifier)
+        except ValueError as exc:
+            fail(str(exc))
+        display_name = None
 
     print("\nExecuting MLODA pipeline...\n")
-    result = mloda.run_all(
-        features=["protein_profile_infographic"],
-        compute_frameworks=["PandasDataFrame"],
-        api_data=api_data,
-        function_extender=[ComplianceAuditExtender()]
-    )
-
-    print("\nPipeline Complete!")
-    print(result[0])
+    try:
+        path = run(accession, display_name, args.out, args.refresh, args.debug)
+    except PipelineError as exc:
+        fail(str(exc), "Rerun with --debug for the full traceback.")
+    print(f"\nPipeline complete. Saved {path}")
 
 
 if __name__ == "__main__":
